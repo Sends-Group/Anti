@@ -15,6 +15,7 @@ triage → tools → llm → memory → response → control) is shared and neve
 - `@antibody/control` exports `createProfileContext(profile, { policy?, dataDir? })`, which boots a
   Cordis root Context with the profile's validated policy and disposes every plugin fiber in
   reverse order on shutdown.
+- The live profile's Linux sidecar is implemented in `native/collector-linux` + `@antibody/source` `SourceLinux`; see `docs/collector-linux.md` for build, degradation, filtering and PID namespace details.
 - Reference configs live in `fixtures/configs/policy.{live,replay,test}.json`; validate them with
   `antibody profile validate <profile> --config <file>`.
 

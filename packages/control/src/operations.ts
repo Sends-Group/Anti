@@ -20,7 +20,7 @@ import {
   type EventQueryFilter,
   type StoreDescription,
 } from '@antibody/store'
-import { loadTraceFile, type IngestSummary } from '@antibody/source'
+import { loadTraceFile, probeCollectorCapabilities, type IngestSummary } from '@antibody/source'
 import type { TriageDrainResult } from '@antibody/triage'
 import type {} from '@antibody/response'
 import type { ResponseServiceStatus } from '@antibody/response'
@@ -153,6 +153,7 @@ export interface DoctorRequest {
   dataDir?: string
   profile?: string
   strict?: boolean
+  collectorBin?: string
 }
 
 export interface DoctorCheck {
@@ -227,12 +228,36 @@ export function runDoctor(request: DoctorRequest = {}): DoctorResult {
   }
 
   if (profile === 'live') {
-    checks.push({
-      name: 'source:live',
-      state: 'unavailable',
-      reason: 'live collector sidecar lands in N10',
+    const probe = probeCollectorCapabilities({
+      dataDir,
+      ...(request.collectorBin !== undefined ? { binaryPath: request.collectorBin } : {}),
     })
-    reasons.push('source:live unavailable: live collector sidecar lands in N10')
+    for (const source of probe.sources) {
+      if (source.name === 'auth' || source.name === 'persistence') {
+        checks.push({
+          name: `source:${source.name}`,
+          state: 'available',
+          detail: `state=${source.state} ${source.reason ?? ''}`.trim(),
+          ...(source.reason !== null ? { reason: source.reason } : {}),
+        })
+        continue
+      }
+      const state: DoctorCheck['state'] =
+        source.state === 'available' || source.state === 'disabled'
+          ? 'available'
+          : source.state === 'degraded'
+            ? 'degraded'
+            : 'unavailable'
+      checks.push({
+        name: `source:${source.name}`,
+        state,
+        detail: `state=${source.state} events_total=${source.events_total} events_lost=${source.events_lost} collector=${probe.eligible ? 'eligible' : 'ineligible'}`,
+        ...(source.reason !== null ? { reason: source.reason } : {}),
+      })
+      if (state !== 'available') {
+        reasons.push(`source:live:${source.name}:${source.state}${source.reason ? `:${source.reason}` : ''}`)
+      }
+    }
   } else if (profile === 'replay') {
     checks.push({ name: 'source:replay', state: 'available', detail: 'source-replay' })
   } else {

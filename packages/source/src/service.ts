@@ -62,7 +62,7 @@ interface CasesHooks {
   getRunStats?(): { cases_created: number; case_ids: string[] }
 }
 
-function writerHeader(header: TraceHeader | null): Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> | undefined {
+function writerHeader(header: Partial<TraceHeader> | null): Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> | undefined {
   if (!header) return undefined
   const out: Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> = {}
   if (header.host !== undefined) out.host = header.host
@@ -83,14 +83,19 @@ export class SourcesService extends Service {
   static inject = ['store', 'policy']
 
   private readonly registered: EventSource[] = []
+  private readonly scope: Context
 
   constructor(ctx: Context) {
     super(ctx, 'sources')
+    // Keep the service fiber's own context: calls like `ctx.sources.registerSource`
+    // rebind `this.ctx` to the caller's context, so effects created from there would
+    // otherwise attach to the caller instead of this service's fiber.
+    this.scope = ctx
   }
 
   /** Register a long-lived source; disposed with the fiber (stops the source). */
   registerSource(source: EventSource): () => void {
-    const disposer = this.ctx.effect(() => {
+    const disposer = this.scope.effect(() => {
       this.registered.push(source)
       return async () => {
         const index = this.registered.indexOf(source)
@@ -126,7 +131,7 @@ export class SourcesService extends Service {
     const runId = options.runId ?? newRunId()
     const startedAt = new Date().toISOString()
 
-    const traceAware = source as EventSource & { traceId?: string | null; header?: TraceHeader | null }
+    const traceAware = source as EventSource & { traceId?: string | null; header?: Partial<TraceHeader> | null }
     const sourceTraceId = traceAware.traceId ?? null
     const sourceHeader = traceAware.header ?? null
 
@@ -145,18 +150,22 @@ export class SourcesService extends Service {
       }
     }
 
+    // For live capture with `--record`, the trace writer generates a trace id;
+    // reuse it for the run/case correlation so the recorded trace and live run
+    // share the same deterministic trace context.
+    const operationalTraceId = sourceTraceId ?? writer?.traceId ?? null
     const store = this.ctx.store
     store.createRun({
       run_id: runId,
       profile,
       mode,
       response_mode: responseMode,
-      trace_id: sourceTraceId,
+      trace_id: operationalTraceId,
       started_at: startedAt,
     })
 
     const casesHooks = this.ctx.get('cases') as CasesHooks | undefined
-    casesHooks?.beginRun?.({ runId, traceId: sourceTraceId, mode: mode as Mode })
+    casesHooks?.beginRun?.({ runId, traceId: operationalTraceId, mode: mode as Mode })
 
     let seen = 0
     let inserted = 0
@@ -209,7 +218,7 @@ export class SourcesService extends Service {
       profile,
       mode,
       response_mode: responseMode,
-      trace_id: sourceTraceId,
+      trace_id: operationalTraceId,
       events_seen: seen,
       events_inserted: inserted,
       events_skipped: skipped,
