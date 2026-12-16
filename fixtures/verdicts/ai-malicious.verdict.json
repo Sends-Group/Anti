@@ -1,0 +1,47 @@
+{
+  "schema": "antibody.verdict.v1",
+  "analysis_id": "an_80ee981a85386e08",
+  "case_id": "case_2319a88aef29fa00",
+  "run_id": "run_fixture0001",
+  "analysis_origin": "ai",
+  "ai_generated": true,
+  "degraded_reason": null,
+  "verdict": "malicious",
+  "severity": "high",
+  "confidence": 0.86,
+  "reasoning": "The subject process executes from a writable directory outside the active baseline, reads a sensitive credential path, and immediately opens an outbound connection to a destination absent from the baseline. Together these metadata facts form a credential-access and exfiltration chain; recommend termination via the policy-gated response layer.",
+  "evidence_refs": [
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000001",
+      "why": "process.exec event shows the subject executable running from a writable directory"
+    },
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000002",
+      "why": "file.access event shows a read of a sensitive credential path"
+    },
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000003",
+      "why": "net.connect event shows an outbound connection to a non-baseline endpoint"
+    }
+  ],
+  "recommended_action": "block_process",
+  "recommended_action_rationale": "Subject process is the confirmed actor of the sensitive read and non-baseline egress chain.",
+  "model_meta": {
+    "adapter": "cassette",
+    "provider": "openai-compatible",
+    "model": "antibody-triage",
+    "prompt_version": "triage-v1",
+    "tools_version": "tools-v1"
+  },
+  "usage": {
+    "prompt_tokens": 1200,
+    "completion_tokens": 220,
+    "total_tokens": 1420
+  },
+  "latency_ms": 1840,
+  "steps": 4,
+  "verdict_hash": "ea0769feb029e7fc7dadf5824b7c82497478e0bce0e7e1a67284a4a77f135c1b"
+}

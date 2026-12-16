@@ -1,0 +1,31 @@
+{
+  "schema": "antibody.cassette.v1",
+  "cassette_id": "fallback-error-v1",
+  "prompt_version": "triage-v1",
+  "tools_version": "tools-v1",
+  "model": "antibody-triage",
+  "created_at": "2026-12-16T05:00:11.000Z",
+  "entries": [
+    {
+      "schema": "antibody.llm_cassette_entry.v1",
+      "case_id": "case_2319a88aef29fa00",
+      "step": 1,
+      "request_hash": "08777f6b73fd970d6a7a16371d40239766cea6ea9629f414a6f27a6ad57dba4d",
+      "prompt_version": "triage-v1",
+      "tools_version": "tools-v1",
+      "model": "antibody-triage",
+      "response": {
+        "content": null,
+        "tool_calls": [],
+        "finish_reason": null,
+        "usage": null,
+        "error": {
+          "code": "E_LLM_TIMEOUT",
+          "message": "simulated timeout for offline degraded fallback verification"
+        }
+      },
+      "latency_ms": 30000,
+      "recorded_at": "2026-12-16T05:00:41.000Z"
+    }
+  ]
+}

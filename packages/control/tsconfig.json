@@ -1,0 +1,43 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../policy"
+    },
+    {
+      "path": "../source"
+    },
+    {
+      "path": "../cases"
+    },
+    {
+      "path": "../llm"
+    },
+    {
+      "path": "../tools"
+    },
+    {
+      "path": "../triage"
+    },
+    {
+      "path": "../memory"
+    },
+    {
+      "path": "../response"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "antibody.control.v1",
+  "ok": true,
+  "data": {
+    "agent": "running",
+    "mode": "detect",
+    "response_mode": "notify"
+  },
+  "id": "req_status_1"
+}

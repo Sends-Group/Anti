@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/control.v1.schema.json",
+  "title": "antibody.control.v1",
+  "description": "Newline-delimited JSON messages over the local UDS control socket (directory 0700, socket 0600). Requests carry op/args; responses carry ok plus data or error{code,message,details}.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/success"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "antibody.control.v1"
+        },
+        "op": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "object"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schema",
+        "op"
+      ]
+    },
+    "success": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "antibody.control.v1"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {},
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schema",
+        "ok"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "antibody.control.v1"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            },
+            "details": {}
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schema",
+        "ok",
+        "error"
+      ]
+    }
+  }
+}

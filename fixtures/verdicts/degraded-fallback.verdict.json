@@ -1,0 +1,32 @@
+{
+  "schema": "antibody.verdict.v1",
+  "analysis_id": "an_7da4083b6fea2ae3",
+  "case_id": "case_2319a88aef29fa00",
+  "run_id": "run_fixture0001",
+  "analysis_origin": "degraded_fallback",
+  "ai_generated": false,
+  "degraded_reason": "llm_timeout",
+  "verdict": "suspicious",
+  "severity": "high",
+  "confidence": 0.3,
+  "reasoning": "Non-AI degraded fallback verdict: the model endpoint timed out, so deterministic attention signals were mapped to a conservative suspicious verdict. Notify only; block is never executed for fallback analyses.",
+  "evidence_refs": [
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000002",
+      "why": "triggering sensitive access signal event"
+    },
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000003",
+      "why": "triggering non-baseline egress signal event"
+    }
+  ],
+  "recommended_action": "notify",
+  "recommended_action_rationale": "Degraded fallback is notify-only and can never request blocking.",
+  "model_meta": null,
+  "usage": null,
+  "latency_ms": 30000,
+  "steps": 1,
+  "verdict_hash": "36feafb01092a1ccf48238e210e2f89e4694d7ec3c451888ea8f72c060e46012"
+}

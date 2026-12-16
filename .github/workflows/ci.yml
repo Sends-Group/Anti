@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-test:
+    name: offline build + tests (no external network, no API key)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build all packages (tsc -b)
+        run: pnpm build
+      - name: Offline contract, Cordis and CLI tests (vitest, zero network)
+        run: pnpm test
+      - name: CLI smoke test (--help, profile validate)
+        run: |
+          node packages/cli/dist/bin.js --help
+          node packages/cli/dist/bin.js profile validate replay --config fixtures/configs/policy.replay.json

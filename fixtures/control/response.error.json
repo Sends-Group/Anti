@@ -1,0 +1,9 @@
+{
+  "schema": "antibody.control.v1",
+  "ok": false,
+  "error": {
+    "code": "E_NO_AGENT",
+    "message": "no running agent at /var/lib/antibody-fixture/run/agent.sock"
+  },
+  "id": "req_status_2"
+}

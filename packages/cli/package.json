@@ -1,0 +1,26 @@
+{
+  "name": "@antibody/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Antibody CLI skeleton (`--help`, profile validation)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@antibody/control": "workspace:*",
+    "@antibody/core": "workspace:*",
+    "commander": "15.1.0"
+  },
+  "bin": {
+    "antibody": "./dist/bin.js"
+  }
+}

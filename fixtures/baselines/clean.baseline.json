@@ -1,0 +1,44 @@
+{
+  "schema": "antibody.baseline.v1",
+  "baseline_id": "bl_9fdf1d6641cdd383",
+  "generated_at": "2026-12-16T05:00:00.300Z",
+  "trace_id": "trace-clean-v1",
+  "source": "replay",
+  "processes": [
+    {
+      "exe": "/usr/bin/node",
+      "exe_sha256": "8f6560a532b845e630252f2759aded93319ae3c2fb2d9882ffea2e0287e012c7",
+      "uid": 1000,
+      "argv0": "/usr/bin/node",
+      "parent_exes": [
+        "/sbin/init"
+      ],
+      "count": 1
+    },
+    {
+      "exe": "/usr/bin/tail",
+      "exe_sha256": "b38c68602b47e8f05fca6e08bade09b57f5b80c0cc1aa2962a232b0ed96c496f",
+      "uid": 1000,
+      "argv0": "/usr/bin/tail",
+      "parent_exes": [
+        "/sbin/init"
+      ],
+      "count": 1
+    }
+  ],
+  "destinations": [
+    {
+      "exe": "/usr/bin/node",
+      "remote_cidr": "192.0.2.0/24",
+      "port": 443,
+      "proto": "tcp",
+      "count": 1
+    }
+  ],
+  "sensitive_reads": [],
+  "stats": {
+    "event_count": 4,
+    "window_start": "2026-12-16T05:00:00.000Z",
+    "window_end": "2026-12-16T05:00:00.300Z"
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "schema": "antibody.case.v1",
+  "case_id": "case_2319a88aef29fa00",
+  "run_id": "run_fixture0001",
+  "trace_id": "trace-attack-v1",
+  "window": {
+    "start": "2026-12-16T05:00:10.000Z",
+    "end": "2026-12-16T05:00:10.900Z"
+  },
+  "signals": [
+    {
+      "id": "SIG_WRITABLE_EXEC",
+      "event_id": "ev_1f95cdbe_00000001",
+      "detail": "executable lives under a writable directory"
+    },
+    {
+      "id": "SIG_SENSITIVE_ACCESS",
+      "event_id": "ev_1f95cdbe_00000002",
+      "detail": "read of a configured sensitive path glob"
+    },
+    {
+      "id": "SIG_NONBASELINE_EGRESS",
+      "event_id": "ev_1f95cdbe_00000003",
+      "detail": "outbound destination not present in active baseline"
+    },
+    {
+      "id": "SIG_BASELINE_DEVIATION",
+      "event_id": "ev_1f95cdbe_00000001",
+      "detail": "process lineage not present in active baseline"
+    }
+  ],
+  "subject": {
+    "pid": 4242,
+    "ppid": 4100,
+    "uid": 1000,
+    "exe": "/tmp/.cache/updater",
+    "exe_sha256": "aab2563af3e147a71dacc99839714f66c1510b11588ff0ece94f8668f1e6133b",
+    "argv": [
+      "/tmp/.cache/updater",
+      "--silent"
+    ],
+    "cwd": "/tmp/.cache",
+    "start_time_ticks": 987654
+  },
+  "context": {
+    "process_tree": [
+      {
+        "pid": 4100,
+        "ppid": 1,
+        "exe": "/usr/bin/bash",
+        "start_time_ticks": 987000
+      },
+      {
+        "pid": 4242,
+        "ppid": 4100,
+        "exe": "/tmp/.cache/updater",
+        "start_time_ticks": 987654
+      }
+    ],
+    "file_paths": [
+      "/home/alice/.ssh/id_rsa"
+    ],
+    "remote_endpoints": [
+      "198.51.100.23:443"
+    ],
+    "event_count": 3,
+    "event_time_start": "2026-12-16T05:00:10.000Z",
+    "event_time_end": "2026-12-16T05:00:10.900Z"
+  },
+  "baseline": {
+    "baseline_id": "bl_9fdf1d6641cdd383",
+    "generation": 1
+  },
+  "memory_hints": [],
+  "status": "malicious"
+}

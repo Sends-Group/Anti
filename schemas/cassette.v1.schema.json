@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/cassette.v1.schema.json",
+  "title": "antibody.cassette.v1",
+  "description": "Recorded/scripted LLM responses for the cassette adapter. Missing entries or request_hash mismatches are hard failures (E_CASSETTE_MISS/E_CASSETTE_MISMATCH) and never trigger network access.",
+  "type": "object",
+  "required": [
+    "schema",
+    "cassette_id",
+    "prompt_version",
+    "tools_version",
+    "model",
+    "entries"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.cassette.v1"
+    },
+    "cassette_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "prompt_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tools_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "https://antibody.dev/schemas/v1/llm_cassette_entry.v1.schema.json"
+      },
+      "minItems": 1
+    }
+  }
+}

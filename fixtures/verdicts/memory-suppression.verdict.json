@@ -1,0 +1,32 @@
+{
+  "schema": "antibody.verdict.v1",
+  "analysis_id": "an_618aaa5148e24fbb",
+  "case_id": "case_2319a88aef29fa00",
+  "run_id": "run_fixture0002",
+  "analysis_origin": "memory_suppression",
+  "ai_generated": false,
+  "degraded_reason": null,
+  "verdict": "suppressed",
+  "severity": "info",
+  "confidence": 1.0,
+  "reasoning": "Deterministic memory suppression gate matched an active human-authored suppression memory before any LLM call. No model was invoked and no alert is generated.",
+  "evidence_refs": [
+    {
+      "kind": "memory",
+      "id": "mem_0c57f8d04f6442fe",
+      "why": "active suppression memory matches the subject executable, hash and signal set"
+    },
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000002",
+      "why": "triggering event recorded with the suppressed case"
+    }
+  ],
+  "recommended_action": "none",
+  "recommended_action_rationale": "Suppressed by active memory item.",
+  "model_meta": null,
+  "usage": null,
+  "latency_ms": 2,
+  "steps": 0,
+  "verdict_hash": "d1d19a39e08b98b6114f9f814507f5ff45f8ab20954c0c200c4e539b838d975d"
+}

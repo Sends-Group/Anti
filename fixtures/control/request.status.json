@@ -1,0 +1,6 @@
+{
+  "schema": "antibody.control.v1",
+  "op": "status.get",
+  "args": {},
+  "id": "req_status_1"
+}

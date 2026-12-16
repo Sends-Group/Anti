@@ -1,0 +1,91 @@
+{
+  "schema": "antibody.status.v1",
+  "agent": {
+    "state": "running",
+    "pid": 12345,
+    "profile": "replay",
+    "data_dir": "/var/lib/antibody-fixture"
+  },
+  "mode": "detect",
+  "response_mode": "notify",
+  "degraded": false,
+  "degraded_reasons": [],
+  "sources": [
+    {
+      "name": "replay",
+      "state": "available",
+      "reason": null,
+      "events_total": 8,
+      "events_lost": 0,
+      "last_event_at": "2026-12-16T05:00:10.900Z"
+    }
+  ],
+  "llm": {
+    "state": "available",
+    "reason": null,
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "model": "antibody-triage",
+    "adapter": "cassette",
+    "prompt_version": "triage-v1",
+    "tools_version": "tools-v1",
+    "requests": 8,
+    "failures": 0,
+    "consecutive_failures": 0,
+    "circuit_open": false,
+    "tokens_in": 1200,
+    "tokens_out": 220,
+    "cassette_hits": 2,
+    "cassette_misses": 0,
+    "last_error": null,
+    "last_latency_ms": 1840
+  },
+  "cases": {
+    "queued": 0,
+    "triaging": 0,
+    "benign": 0,
+    "suspicious": 0,
+    "malicious": 1,
+    "suppressed": 0,
+    "degraded_fallback": 0,
+    "error": 0
+  },
+  "analyses": {
+    "total": 1,
+    "ai": 1,
+    "degraded_fallback": 0,
+    "memory_suppression": 0,
+    "budget_exhausted": 0
+  },
+  "baseline": {
+    "baseline_id": "bl_9fdf1d6641cdd383",
+    "generation": 1,
+    "last_error": null
+  },
+  "memory": {
+    "items": 0,
+    "suppressions": 0,
+    "precedents": 0,
+    "generation": 1
+  },
+  "policy": {
+    "generation": 1,
+    "config_generation": 1,
+    "block_enabled": false,
+    "block_min_severity": "high",
+    "block_min_confidence": 0.8,
+    "last_error": null
+  },
+  "store": {
+    "driver": "sqlite",
+    "path": "/var/lib/antibody-fixture/antibody.db",
+    "schema_version": 1,
+    "ok": true
+  },
+  "pipeline": {
+    "ingest_queue_depth": 0,
+    "triage_queue_depth": 0,
+    "events_dropped": 0,
+    "cases_dropped": 0,
+    "case_build_latency_p95_ms": 12.5
+  }
+}

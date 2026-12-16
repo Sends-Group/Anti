@@ -1,0 +1,31 @@
+{
+  "name": "@antibody/control",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cordis `ctx.control` service skeleton, live/replay/test profile context assembly",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@antibody/cases": "workspace:*",
+    "@antibody/core": "workspace:*",
+    "@antibody/llm": "workspace:*",
+    "@antibody/memory": "workspace:*",
+    "@antibody/policy": "workspace:*",
+    "@antibody/response": "workspace:*",
+    "@antibody/source": "workspace:*",
+    "@antibody/store": "workspace:*",
+    "@antibody/tools": "workspace:*",
+    "@antibody/triage": "workspace:*",
+    "cordis": "4.0.0-rc.15"
+  }
+}

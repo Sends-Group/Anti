@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/verdict.v1.schema.json",
+  "title": "antibody.verdict.v1",
+  "description": "Triage record produced by the TriageAgent or deterministic memory gate. Normal-path alerts require analysis_origin=ai; degraded_fallback is non-AI and notify-only; memory_suppression skips the LLM and never alerts.",
+  "type": "object",
+  "required": [
+    "schema",
+    "analysis_id",
+    "case_id",
+    "run_id",
+    "analysis_origin",
+    "ai_generated",
+    "degraded_reason",
+    "verdict",
+    "severity",
+    "confidence",
+    "reasoning",
+    "evidence_refs",
+    "recommended_action",
+    "model_meta",
+    "verdict_hash"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.verdict.v1"
+    },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^an_[a-f0-9]{16}$"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^case_[a-f0-9]{16}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[a-z0-9]{8,32}$"
+    },
+    "analysis_origin": {
+      "enum": [
+        "ai",
+        "degraded_fallback",
+        "memory_suppression"
+      ]
+    },
+    "ai_generated": {
+      "type": "boolean"
+    },
+    "degraded_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "llm_unavailable",
+            "llm_timeout",
+            "llm_response_invalid",
+            "budget_exhausted",
+            "provider_circuit_open"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "benign",
+        "suspicious",
+        "malicious",
+        "suppressed"
+      ]
+    },
+    "severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "reasoning": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/event_ref"
+          },
+          {
+            "$ref": "#/$defs/memory_ref"
+          }
+        ]
+      }
+    },
+    "recommended_action": {
+      "enum": [
+        "notify",
+        "dry_run",
+        "block_process",
+        "needs_human",
+        "none"
+      ]
+    },
+    "recommended_action_rationale": {
+      "type": "string"
+    },
+    "model_meta": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/model_meta"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/token_usage"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "latency_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "steps": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verdict_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "$defs": {
+    "event_ref": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "event"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-HJKMNP-TV-Z]{26}|ev_[a-f0-9]{8}_\\d{8})$"
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "why"
+      ]
+    },
+    "memory_ref": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "memory"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^mem_[a-f0-9]{16}$"
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "why"
+      ]
+    },
+    "model_meta": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tools_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "adapter",
+        "provider",
+        "model",
+        "prompt_version",
+        "tools_version"
+      ]
+    },
+    "token_usage": {
+      "type": "object",
+      "properties": {
+        "prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completion_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "const": "ai"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ai_generated": {
+            "const": true
+          },
+          "degraded_reason": {
+            "type": "null"
+          },
+          "model_meta": {
+            "$ref": "#/$defs/model_meta"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "enum": [
+              "degraded_fallback",
+              "memory_suppression"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ai_generated": {
+            "const": false
+          },
+          "model_meta": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "const": "degraded_fallback"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "degraded_reason": {
+            "enum": [
+              "llm_unavailable",
+              "llm_timeout",
+              "llm_response_invalid",
+              "budget_exhausted",
+              "provider_circuit_open"
+            ]
+          },
+          "verdict": {
+            "const": "suspicious"
+          },
+          "confidence": {
+            "const": 0.3
+          },
+          "recommended_action": {
+            "const": "notify"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "const": "memory_suppression"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "degraded_reason": {
+            "type": "null"
+          },
+          "verdict": {
+            "const": "suppressed"
+          },
+          "severity": {
+            "const": "info"
+          },
+          "confidence": {
+            "const": 1
+          },
+          "recommended_action": {
+            "const": "none"
+          },
+          "evidence_refs": {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "memory"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "minContains": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "enum": [
+              "suspicious",
+              "malicious"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence_refs": {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "event"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "minContains": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "recommended_action"
+        ],
+        "properties": {
+          "recommended_action": {
+            "const": "none"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "verdict": {
+            "enum": [
+              "benign",
+              "suppressed"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "const": "benign"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "recommended_action": {
+            "not": {
+              "const": "block_process"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
