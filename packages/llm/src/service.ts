@@ -232,6 +232,32 @@ export class LlmService extends Service {
     if (typeof version === 'string' && version.length > 0) this.toolsVersion = version
   }
 
+  /**
+   * Record a triage-level failure against LLM health (for example a response
+   * that stayed invalid after the bounded repair retry). The provider-level
+   * chat path already records transport failures; this keeps `status.llm`
+   * visibly degraded until the next successful chat call recovers it.
+   */
+  reportTriageFailure(error: { code: ErrorCode; message: string }): void {
+    const err = new AntibodyError(error.code, error.message, { retryable: false })
+    this.recordFailure(err, 0)
+  }
+
+  /**
+   * Record triage degradation that is not a provider transport failure (for
+   * example a deterministic budget fallback). Marks `status.llm` degraded for
+   * visibility without counting toward the provider circuit breaker; the next
+   * successful chat call restores `available`.
+   */
+  noteTriageDegraded(reason: string): void {
+    this.failures += 1
+    this.lastError = reason
+    if (!this.circuitOpen) {
+      this.state = 'degraded'
+      this.reason = reason
+    }
+  }
+
   // -------------------------------------------------------------------------
   // chat()
   // -------------------------------------------------------------------------

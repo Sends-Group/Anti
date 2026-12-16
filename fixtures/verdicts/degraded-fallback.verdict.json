@@ -9,17 +9,22 @@
   "verdict": "suspicious",
   "severity": "high",
   "confidence": 0.3,
-  "reasoning": "Non-AI degraded fallback verdict: the model endpoint timed out, so deterministic attention signals were mapped to a conservative suspicious verdict. Notify only; block is never executed for fallback analyses.",
+  "reasoning": "Non-AI degraded fallback verdict (llm_timeout): the model endpoint timed out. Deterministic attention signals were mapped to a conservative suspicious verdict. Notify only; block_process is never recommended for fallback analyses.",
   "evidence_refs": [
     {
       "kind": "event",
+      "id": "ev_1f95cdbe_00000001",
+      "why": "triggering deterministic signal SIG_WRITABLE_EXEC"
+    },
+    {
+      "kind": "event",
       "id": "ev_1f95cdbe_00000002",
-      "why": "triggering sensitive access signal event"
+      "why": "triggering deterministic signal SIG_SENSITIVE_ACCESS"
     },
     {
       "kind": "event",
       "id": "ev_1f95cdbe_00000003",
-      "why": "triggering non-baseline egress signal event"
+      "why": "triggering deterministic signal SIG_NONBASELINE_EGRESS"
     }
   ],
   "recommended_action": "notify",
@@ -28,5 +33,5 @@
   "usage": null,
   "latency_ms": 30000,
   "steps": 1,
-  "verdict_hash": "36feafb01092a1ccf48238e210e2f89e4694d7ec3c451888ea8f72c060e46012"
+  "verdict_hash": "1708d31284729c9152141067e30d2d692525fcddc3ab48e5a2fc566284f22bde"
 }

@@ -1,22 +1,41 @@
-import { Service, type Context } from 'cordis'
-
-declare module 'cordis' {
-  interface Context {
-    triage: TriageService
-  }
-}
-
-/**
- * `ctx.triage` service skeleton (architecture §3.2 / §5.3). The persistent
- * triage queue worker, prompt/collect assembly, bounded agent loop, verdict
- * validation and degraded fallback land in N6.
- */
-export class TriageService extends Service {
-  static inject = ['llm', 'tools', 'store', 'cases', 'policy', 'memory']
-
-  constructor(ctx: Context) {
-    super(ctx, 'triage')
-  }
-}
-
-export default TriageService
+export {
+  TriageService,
+  type TriageServiceOptions,
+  type TriageStatus,
+  type TriageDrainResult,
+  type TriageMemoryHooks,
+  type TriageMemoryMatch,
+} from './service.js'
+export { TriageService as default } from './service.js'
+export {
+  AI_CANDIDATE_FIELDS,
+  DEFAULT_EVIDENCE_EXTENSION_MS,
+  computeVerdictHash,
+  parseCandidateContent,
+  validateAiVerdictCandidate,
+  buildAiVerdict,
+  buildDegradedFallbackVerdict,
+  buildMemorySuppressionVerdict,
+  degradedFallbackSeverity,
+  warnInvalidMemoryHints,
+  type AiVerdictCandidate,
+  type CandidateValidationResult,
+  type VerdictHashInput,
+  type VerdictValidationScope,
+  type VerificationStore,
+  type DegradedFallbackInput,
+  type SuppressionVerdictInput,
+  type AiVerdictBuildInput,
+} from './verdict.js'
+export {
+  OUTPUT_SCHEMA_SECTION,
+  buildPromptDraft,
+  composeSystemPrompt,
+  buildCaseUserMessage,
+  buildRepairUserMessage,
+  modelVisibleCase,
+  sanitizeToolContentForModel,
+  policySection,
+  outputSchemaSection,
+  memoryPrecedentsSection,
+} from './prompt.js'

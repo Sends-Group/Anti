@@ -2,7 +2,7 @@
   "schema": "antibody.cassette.v1",
   "cassette_id": "attack-chain-v1",
   "prompt_version": "triage-v1",
-  "tools_version": "tools-v1",
+  "tools_version": "tools-c14a1d1ddfbe0e66",
   "model": "antibody-triage",
   "created_at": "2026-12-16T05:00:11.000Z",
   "entries": [
@@ -10,9 +10,9 @@
       "schema": "antibody.llm_cassette_entry.v1",
       "case_id": "case_2319a88aef29fa00",
       "step": 1,
-      "request_hash": "fffc93f24d91cca0c595d4fb2f105cf983912feb01c88f9a307f41eb99e33b2c",
+      "request_hash": "3500991c8cdd52d0eec3ee9c4b1f7c1eb308195d30fcabfa0d23d8655750b5a3",
       "prompt_version": "triage-v1",
-      "tools_version": "tools-v1",
+      "tools_version": "tools-c14a1d1ddfbe0e66",
       "model": "antibody-triage",
       "response": {
         "content": null,
@@ -43,9 +43,9 @@
       "schema": "antibody.llm_cassette_entry.v1",
       "case_id": "case_2319a88aef29fa00",
       "step": 2,
-      "request_hash": "55ea2fbb68c6685af03c6323b21c81f3a1f9211ec092c869adde288efb141c79",
+      "request_hash": "3b2557f6510baa76870868eb67cbc26fe713f341add21c72b50c0ad66b67531f",
       "prompt_version": "triage-v1",
-      "tools_version": "tools-v1",
+      "tools_version": "tools-c14a1d1ddfbe0e66",
       "model": "antibody-triage",
       "response": {
         "content": "{\"confidence\":0.86,\"evidence_refs\":[{\"id\":\"ev_1f95cdbe_00000001\",\"kind\":\"event\",\"why\":\"process.exec event shows the subject executable running from a writable directory\"},{\"id\":\"ev_1f95cdbe_00000002\",\"kind\":\"event\",\"why\":\"file.access event shows a read of a sensitive credential path\"},{\"id\":\"ev_1f95cdbe_00000003\",\"kind\":\"event\",\"why\":\"net.connect event shows an outbound connection to a non-baseline endpoint\"}],\"reasoning\":\"The subject process executes from a writable directory outside the active baseline, reads a sensitive credential path, and immediately opens an outbound connection to a destination absent from the baseline. Together these metadata facts form a credential-access and exfiltration chain; recommend termination via the policy-gated response layer.\",\"recommended_action\":\"block_process\",\"recommended_action_rationale\":\"Subject process is the confirmed actor of the sensitive read and non-baseline egress chain.\",\"severity\":\"high\",\"verdict\":\"malicious\"}",

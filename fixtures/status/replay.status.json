@@ -27,7 +27,7 @@
     "model": "antibody-triage",
     "adapter": "cassette",
     "prompt_version": "triage-v1",
-    "tools_version": "tools-v1",
+    "tools_version": "tools-c14a1d1ddfbe0e66",
     "requests": 8,
     "failures": 0,
     "consecutive_failures": 0,
