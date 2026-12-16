@@ -331,7 +331,55 @@ export class ResponseService extends Service {
       backend: this.osBackend,
       ...(this.termGraceMs !== undefined ? { termGraceMs: this.termGraceMs } : {}),
     })
-    const outcome = await osExecutor.executeBlock(input)
+    // L-2: persist the placeholder/pending action row before sending any OS
+    // signal so a crash between execution and persistence cannot hide an
+    // attempted block. The row is updated with the final outcome afterwards.
+    const placeholderId = actionRowId(alertId, alertId)
+    const existingPending = this.store
+      .listResponseActions(alertId, 1000)
+      .some((row) => row.idempotency_key === alertId)
+    if (!existingPending) {
+      this.store.transaction(() => {
+        if (
+          !this.store
+            .listResponseActions(alertId, 1000)
+            .some((row) => row.idempotency_key === alertId)
+        ) {
+          this.store.insertResponseAction({
+            id: placeholderId,
+            alert_id: alertId,
+            case_id: caseRecord.case_id,
+            idempotency_key: alertId,
+            action: 'block_process',
+            executor: 'os',
+            status: 'pending',
+            target_pid: target.pid,
+            detail: null,
+            created_at: at,
+          })
+        }
+      })
+    }
+    let outcome: Awaited<ReturnType<OsExecutor['executeBlock']>>
+    try {
+      outcome = await osExecutor.executeBlock(input)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.store.updateResponseAction(placeholderId, {
+        status: 'failed',
+        action: 'block_process',
+        executor: 'os',
+        detail: `os block execution threw: ${message}`,
+      })
+      throw error
+    }
+    this.store.updateResponseAction(placeholderId, {
+      status: outcome.status,
+      action: outcome.action,
+      executor: outcome.executor,
+      detail: outcome.detail,
+      target_pid: outcome.target_pid ?? target.pid,
+    })
     if (outcome.status === 'refused' || outcome.status === 'failed') {
       this.lastError = outcome.detail
     }

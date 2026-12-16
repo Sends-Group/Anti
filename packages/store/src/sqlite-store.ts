@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -82,6 +82,23 @@ function jsonColumn(value: unknown): string | null {
   return canonicalJson(value)
 }
 
+function tightenPermissions(dbPath: string): void {
+  if (dbPath === ':memory:') return
+  const dir = dirname(dbPath)
+  for (const [path, mode] of [
+    [dir, 0o700],
+    [dbPath, 0o600],
+    [`${dbPath}-wal`, 0o600],
+    [`${dbPath}-shm`, 0o600],
+  ] as const) {
+    try {
+      if (existsSync(path)) chmodSync(path, mode)
+    } catch {
+      // Best-effort POSIX permissions (Windows / unsupported filesystems ignore).
+    }
+  }
+}
+
 const TIMESTAMP_RE = new RegExp(PATTERNS.timestamp)
 
 function assertTimestamp(value: string, field: string): void {
@@ -146,6 +163,9 @@ export class SqliteStore implements Store {
       this.execRaw('PRAGMA synchronous = NORMAL')
       this.execRaw('PRAGMA foreign_keys = ON')
       this.migrate()
+      if (this.dbPath !== ':memory:') {
+        tightenPermissions(this.dbPath)
+      }
       if (this.dbPath !== ':memory:') {
         ACTIVE_WRITERS.add(this.dbPath)
         this.writerRegistered = true
@@ -386,6 +406,14 @@ export class SqliteStore implements Store {
       where.push('ts <= ?')
       params.push(filter.to)
     }
+    if (filter.after !== undefined) {
+      assertTimestamp(filter.after.ts, 'after.ts')
+      const seq = filter.after.seq ?? -1
+      where.push(
+        '(ts > ? OR (ts = ? AND (COALESCE(seq, -1) > ? OR (COALESCE(seq, -1) = ? AND event_id > ?))))',
+      )
+      params.push(filter.after.ts, filter.after.ts, seq, seq, filter.after.event_id)
+    }
     return { clause: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', params }
   }
 
@@ -407,7 +435,7 @@ export class SqliteStore implements Store {
     const totalRow = this.get<{ n: number }>(`SELECT COUNT(*) AS n FROM events ${clause}`, ...params)
     const rows = this.all<{ payload_json: string }>(
       `SELECT payload_json FROM events ${clause}
-       ORDER BY ts ${dir}, seq ${dir}, event_id ${dir}
+       ORDER BY ts ${dir}, COALESCE(seq, -1) ${dir}, event_id ${dir}
        LIMIT ? OFFSET ?`,
       ...params,
       limit,
@@ -952,6 +980,24 @@ export class SqliteStore implements Store {
       row.detail,
       row.created_at,
     )
+  }
+
+  updateResponseAction(
+    id: string,
+    fields: Partial<Pick<ResponseActionRow, 'action' | 'executor' | 'status' | 'target_pid' | 'detail'>>,
+  ): void {
+    const sets: string[] = []
+    const params: SQLInputValue[] = []
+    for (const key of ['action', 'executor', 'status', 'target_pid', 'detail'] as const) {
+      const value = fields[key]
+      if (value !== undefined) {
+        sets.push(`${key} = ?`)
+        params.push(value)
+      }
+    }
+    if (sets.length === 0) return
+    params.push(id)
+    this.run(`UPDATE response_actions SET ${sets.join(', ')} WHERE id = ?`, ...params)
   }
 
   listResponseActions(alertId?: string, limit = 100): ResponseActionRow[] {

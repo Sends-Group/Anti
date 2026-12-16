@@ -10,17 +10,21 @@ import {
 } from '@antibody/core'
 import {
   CasesService,
+  GLOB_CACHE_LIMIT,
+  MAX_ACTOR_WINDOWS,
   buildBaselineFromEvents,
   cidrForIp,
   evaluateActorSignals,
+  globCacheSize,
   indexProcessSnapshots,
   matchCidr,
   matchesGlob,
   validateBaselineRecord,
+  validateGlobPattern,
 } from '@antibody/cases'
 import { createProfileContext, getCase, listCases } from '@antibody/control'
 import { openStore } from '@antibody/store'
-import { loadTraceFile, parseTraceText } from '@antibody/source'
+import { loadTraceFile, normalizeEvent, parseTraceText } from '@antibody/source'
 import { createTempDataDir, fixturePath, readFixtureJson } from '@antibody/testkit'
 
 const cleanPath = fixturePath('traces', 'clean.trace.ndjson')
@@ -490,6 +494,137 @@ describe('CasesService lifecycle', () => {
         store.close()
       }
     } finally {
+      dir.cleanup()
+    }
+  })
+})
+
+describe('N14 hardening: glob matching and live window flush', () => {
+  it('H-2: matches globs without catastrophic backtracking, bounds cache and rejects over-complex patterns', () => {
+    const pathological = '**/'.repeat(100) + 'x'
+    const started = Date.now()
+    expect(matchesGlob('/tmp/' + 'a/'.repeat(90) + 'end', pathological)).toBe(false)
+    expect(Date.now() - started).toBeLessThan(100)
+
+    let thrown: unknown
+    try {
+      validateGlobPattern(pathological)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(AntibodyError)
+    expect((thrown as AntibodyError).code).toBe('E_TOOL_DENIED')
+
+    // Semantics preserved for `**/`, `*`, `**`, `?` and literal paths.
+    expect(matchesGlob('/etc/shadow', '/etc/shadow')).toBe(true)
+    expect(matchesGlob('/tmp/a/b/c.txt', '**/c.txt')).toBe(true)
+    expect(matchesGlob('c.txt', '**/c.txt')).toBe(true)
+    expect(matchesGlob('/tmp/a/b/c.txt', '/tmp/**/c.txt')).toBe(true)
+    expect(matchesGlob('/tmp/a/b/c.txt', '/tmp/*/c.txt')).toBe(false)
+    expect(matchesGlob('/tmp/a/b/c.txt', '/tmp/?.txt')).toBe(false)
+    expect(matchesGlob('/tmp/a.txt', '/tmp/?.txt')).toBe(true)
+
+    for (let i = 0; i < 600; i++) matchesGlob('/tmp/x/y', `/tmp/*${i}/?`)
+    expect(globCacheSize()).toBeLessThanOrEqual(GLOB_CACHE_LIMIT)
+  })
+
+  it('H-3: wall-clock flushes a single short-lived actor window without EOF or follow-up events', async () => {
+    const dir = createTempDataDir()
+    const handle = await createProfileContext('replay', {
+      policy: {
+        profile: 'replay',
+        data_dir: dir.path,
+        mode: 'detect',
+        signals: { window_ms: 100 },
+      },
+      dataDir: dir.path,
+    })
+    try {
+      const event = normalizeEvent(
+        {
+          schema: 'antibody.event.v1',
+          ts: '2026-12-16T05:00:00.000Z',
+          source: 'replay',
+          host: 'host-lab-01',
+          collector: 'replay',
+          kind: 'process.exec',
+          process: {
+            pid: 6600,
+            ppid: 1,
+            uid: 1000,
+            exe: '/tmp/.cache/updater',
+            exe_sha256: 'c'.repeat(64),
+            argv: ['/tmp/.cache/updater'],
+            cwd: '/tmp/.cache',
+            start_time_ticks: 6600,
+          },
+          trace: { trace_id: 'trace-h3', seq: 1 },
+        },
+        { traceId: 'trace-h3', seq: 1, host: 'host-lab-01' },
+      )
+      await handle.ctx.cases.processEvent(event)
+      expect(handle.ctx.cases.openWindowCount()).toBe(1)
+      const deadline = Date.now() + 1500
+      while (Date.now() < deadline && handle.ctx.store.listCases('queued').length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      const queued = handle.ctx.store.listCases('queued')
+      expect(queued).toHaveLength(1)
+      expect(handle.ctx.cases.openWindowCount()).toBe(0)
+      const packet = queued[0]!.packet as AntibodyCase
+      expect(packet.signals.map((signal) => signal.id)).toContain('SIG_WRITABLE_EXEC')
+    } finally {
+      await handle.dispose()
+      dir.cleanup()
+    }
+  })
+
+  it('H-3: bounds actorWindows and records eviction/dropped-event counters', async () => {
+    const dir = createTempDataDir()
+    const handle = await createProfileContext('replay', {
+      policy: {
+        profile: 'replay',
+        data_dir: dir.path,
+        mode: 'detect',
+        signals: { window_ms: 60_000 },
+      },
+      dataDir: dir.path,
+    })
+    try {
+      handle.ctx.cases.beginRun({ mode: 'detect' })
+      for (let i = 0; i < MAX_ACTOR_WINDOWS + 5; i++) {
+        const event = normalizeEvent(
+          {
+            schema: 'antibody.event.v1',
+            ts: '2026-12-16T05:00:00.000Z',
+            source: 'replay',
+            host: 'host-lab-01',
+            collector: 'replay',
+            kind: 'process.exec',
+            process: {
+              pid: i + 1,
+              ppid: 1,
+              uid: 1000,
+              exe: '/usr/bin/true',
+              exe_sha256: 'd'.repeat(64),
+              argv: ['/usr/bin/true'],
+              cwd: '/tmp',
+              start_time_ticks: i + 1,
+            },
+            trace: { trace_id: 'trace-h3-cap', seq: i },
+          },
+          { traceId: 'trace-h3-cap', seq: i, host: 'host-lab-01' },
+        )
+        await handle.ctx.cases.processEvent(event)
+      }
+      expect(handle.ctx.cases.openWindowCount()).toBe(MAX_ACTOR_WINDOWS)
+      const stats = handle.ctx.cases.getRunStats()
+      expect(stats.windows_evicted).toBe(5)
+      expect(stats.events_dropped).toBeGreaterThanOrEqual(5)
+      await handle.ctx.cases.flush()
+      expect(handle.ctx.cases.openWindowCount()).toBe(0)
+    } finally {
+      await handle.dispose()
       dir.cleanup()
     }
   })

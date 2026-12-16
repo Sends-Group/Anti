@@ -9,7 +9,7 @@ import {
   type Baseline,
   type ToolCallRequest,
 } from '@antibody/core'
-import { matchCidr, matchesGlob } from '@antibody/cases'
+import { matchCidr, matchesGlob, validateGlobPattern } from '@antibody/cases'
 import {
   FILE_DEFAULT_LIMIT,
   FILE_MAX_LIMIT,
@@ -22,6 +22,7 @@ import {
   publicScope,
   resolveScopeRange,
   scanEvents,
+  type ScanCursor,
 } from './scope.js'
 import type { ToolDefinition, ToolRuntimeContext } from './types.js'
 
@@ -146,6 +147,8 @@ function scanAllowedEvents(runtime: ToolRuntimeContext): AntibodyEvent[] {
   const result = scanEvents(runtime.store, {
     from: runtime.scope.allowed_start,
     to: runtime.scope.allowed_end,
+    ...(runtime.scope.trace_id !== null ? { trace_id: runtime.scope.trace_id } : {}),
+    ...(runtime.scope.host !== null ? { host: runtime.scope.host } : {}),
     collectLimit: SCAN_MAX_EVENTS,
   })
   return result.events
@@ -192,14 +195,20 @@ function parseCursor(value: unknown): EventCursor | null {
   return { ts, event_id: eventId }
 }
 
-function isAfterCursor(event: AntibodyEvent, cursor: EventCursor): boolean {
-  if (event.ts > cursor.ts) return true
-  if (event.ts < cursor.ts) return false
-  return event.event_id > cursor.event_id
+function resolveScanCursor(store: ToolRuntimeContext['store'], cursor: EventCursor): ScanCursor {
+  const referenced = store.getEvent(cursor.event_id)
+  return {
+    ts: cursor.ts,
+    seq: referenced?.trace?.seq ?? null,
+    event_id: cursor.event_id,
+  }
 }
 
 function compareEvents(a: AntibodyEvent, b: AntibodyEvent): number {
   if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1
+  const as = a.trace?.seq ?? -1
+  const bs = b.trace?.seq ?? -1
+  if (as !== bs) return as - bs
   if (a.event_id !== b.event_id) return a.event_id < b.event_id ? -1 : 1
   return 0
 }
@@ -237,6 +246,68 @@ const timestampProperty = { type: 'string', pattern: PATTERNS.timestamp } as con
 // Tool definitions (fixed allowlist; read-only, metadata only)
 // ---------------------------------------------------------------------------
 
+interface BoundedCaseViewResult {
+  view: AntibodyCase
+  truncated_fields: string[]
+}
+
+/** Keep get_case results comfortably inside the default 16 KiB tool result budget. */
+function boundedCaseView(caseRecord: AntibodyCase): BoundedCaseViewResult {
+  const view = structuredClone(caseRecord) as AntibodyCase
+  const truncated = new Set<string>()
+  const clip = (value: string, max: number, field: string): string => {
+    if (value.length <= max) return value
+    truncated.add(field)
+    return `${value.slice(0, max - 3)}...`
+  }
+  view.subject.exe = clip(view.subject.exe, 512, 'subject.exe')
+  view.subject.cwd = clip(view.subject.cwd, 512, 'subject.cwd')
+  if (view.subject.argv.length > 8) {
+    truncated.add('subject.argv')
+    view.subject.argv = view.subject.argv.slice(0, 8)
+  }
+  view.subject.argv = view.subject.argv.map((token) => clip(token, 200, 'subject.argv'))
+  if (view.signals.length > 16) {
+    truncated.add('signals')
+    view.signals = view.signals.slice(0, 16)
+  }
+  view.signals = view.signals.map((signal) =>
+    signal.detail !== undefined
+      ? { ...signal, detail: clip(signal.detail, 160, 'signals.detail') }
+      : signal,
+  )
+  const ctxx = view.context
+  if (ctxx.process_tree.length > 8) {
+    truncated.add('context.process_tree')
+    ctxx.process_tree = ctxx.process_tree.slice(0, 8)
+  }
+  ctxx.process_tree = ctxx.process_tree.map((node) => ({
+    ...node,
+    exe: clip(node.exe, 200, 'context.process_tree.exe'),
+  }))
+  if (ctxx.file_paths.length > 8) {
+    truncated.add('context.file_paths')
+    ctxx.file_paths = ctxx.file_paths.slice(0, 8)
+  }
+  ctxx.file_paths = ctxx.file_paths.map((path) => clip(path, 256, 'context.file_paths'))
+  if (ctxx.remote_endpoints.length > 8) {
+    truncated.add('context.remote_endpoints')
+    ctxx.remote_endpoints = ctxx.remote_endpoints.slice(0, 8)
+  }
+  ctxx.remote_endpoints = ctxx.remote_endpoints.map((remote) =>
+    clip(remote, 64, 'context.remote_endpoints'),
+  )
+  if (view.memory_hints.length > 8) {
+    truncated.add('memory_hints')
+    view.memory_hints = view.memory_hints.slice(0, 8)
+  }
+  view.memory_hints = view.memory_hints.map((hint) => ({
+    ...hint,
+    summary: clip(hint.summary, 160, 'memory_hints.summary'),
+  }))
+  return { view, truncated_fields: [...truncated].sort() }
+}
+
 const getCaseTool: ToolDefinition = {
   name: 'get_case',
   version: 'v1',
@@ -258,9 +329,11 @@ const getCaseTool: ToolDefinition = {
         current: runtime.caseRecord.case_id,
       })
     }
+    const { view, truncated_fields } = boundedCaseView(runtime.caseRecord)
     return {
-      case: runtime.caseRecord,
+      case: view,
       baseline_summary: baselineSummary(runtime),
+      ...(truncated_fields.length > 0 ? { truncated_fields } : {}),
     }
   },
 }
@@ -293,8 +366,10 @@ const queryEventsTool: ToolDefinition = {
     const kind = stringOption(args.kind)
     const pid = numberOption(args.pid)
     const pathGlob = stringOption(args.path_glob)
+    if (pathGlob !== undefined) validateGlobPattern(pathGlob)
     const remote = stringOption(args.remote)
     const cursor = parseCursor(args.cursor)
+    const after = cursor ? resolveScanCursor(runtime.store, cursor) : undefined
 
     const matches = scanEvents(
       runtime.store,
@@ -303,6 +378,9 @@ const queryEventsTool: ToolDefinition = {
         to: range.to,
         ...(kind !== undefined ? { kind: kind as AntibodyEvent['kind'] } : {}),
         ...(pid !== undefined ? { pid } : {}),
+        ...(runtime.scope.trace_id !== null ? { trace_id: runtime.scope.trace_id } : {}),
+        ...(runtime.scope.host !== null ? { host: runtime.scope.host } : {}),
+        ...(after !== undefined ? { after } : {}),
         collectLimit: limit + 1,
         maxScan: SCAN_MAX_EVENTS,
       },
@@ -315,7 +393,6 @@ const queryEventsTool: ToolDefinition = {
           if (event.kind !== 'net.connect' || !event.net) return false
           if (!matchesRemoteFilter(event.net.remote, remote)) return false
         }
-        if (cursor && !isAfterCursor(event, cursor)) return false
         return true
       },
     )
@@ -325,7 +402,7 @@ const queryEventsTool: ToolDefinition = {
       .filter((event): event is AntibodyEvent => event !== null)
       .sort(compareEvents)
       .slice(0, limit)
-    const hasMore = matches.events.length > limit
+    const hasMore = matches.events.length > limit || matches.truncated
     const last = parsed[parsed.length - 1]
     return {
       scope: publicScope(runtime.scope),
@@ -340,6 +417,7 @@ const queryEventsTool: ToolDefinition = {
       count: parsed.length,
       limit,
       has_more: hasMore,
+      scan_truncated: matches.truncated,
       next_cursor: hasMore && last ? `${last.ts}|${last.event_id}` : null,
     }
   },
@@ -424,26 +502,41 @@ const getProcessTreeTool: ToolDefinition = {
     }
 
     if (direction === 'descendants' || direction === 'both') {
+      // Build the ppid adjacency index once so descendant traversal is O(N + E)
+      // instead of scanning every process list for every visited parent.
+      const childrenByPpid = new Map<number, ProcessNode[]>()
+      for (const list of index.values()) {
+        for (const child of list) {
+          const bucket = childrenByPpid.get(child.ppid)
+          if (bucket) bucket.push(child)
+          else childrenByPpid.set(child.ppid, [child])
+        }
+      }
       let frontier: ProcessNode[] = [target]
       const seenFrontier = new Set<string>([nodeKey(target)])
-      for (let level = 1; level <= depth && frontier.length > 0; level++) {
+      let visitedNodes = 1
+      const MAX_TREE_VISITS = 512
+      for (
+        let level = 1;
+        level <= depth && frontier.length > 0 && visitedNodes < MAX_TREE_VISITS && output.length < 256;
+        level++
+      ) {
         const next: ProcessNode[] = []
         for (const parent of frontier) {
-          for (const list of index.values()) {
-            for (const child of list) {
-              if (child.ppid !== parent.pid) continue
-              if (visited.has(nodeKey(child)) || seenFrontier.has(nodeKey(child))) continue
-              if (
-                parent.start_time_ticks !== undefined &&
-                child.start_time_ticks !== undefined &&
-                child.start_time_ticks < parent.start_time_ticks
-              ) {
-                continue
-              }
-              seenFrontier.add(nodeKey(child))
-              record(child, 'descendant', level)
-              next.push(child)
+          for (const child of childrenByPpid.get(parent.pid) ?? []) {
+            if (visitedNodes >= MAX_TREE_VISITS || output.length >= 256) break
+            if (visited.has(nodeKey(child)) || seenFrontier.has(nodeKey(child))) continue
+            if (
+              parent.start_time_ticks !== undefined &&
+              child.start_time_ticks !== undefined &&
+              child.start_time_ticks < parent.start_time_ticks
+            ) {
+              continue
             }
+            seenFrontier.add(nodeKey(child))
+            visitedNodes += 1
+            record(child, 'descendant', level)
+            next.push(child)
           }
         }
         frontier = next
@@ -493,6 +586,7 @@ const getFileMetadataTool: ToolDefinition = {
     const range = resolveScopeRange(args, runtime.scope)
     const pathFilter = stringOption(args.path)
     const pathGlob = stringOption(args.path_glob)
+    if (pathGlob !== undefined) validateGlobPattern(pathGlob)
     const pid = numberOption(args.pid)
     const limit = typeof args.limit === 'number' ? Math.trunc(args.limit) : FILE_DEFAULT_LIMIT
     if (limit < 1 || limit > FILE_MAX_LIMIT) deny('limit is outside the allowed range')
@@ -515,6 +609,8 @@ const getFileMetadataTool: ToolDefinition = {
         to: range.to,
         kind: 'file.access',
         ...(pid !== undefined ? { pid } : {}),
+        ...(runtime.scope.trace_id !== null ? { trace_id: runtime.scope.trace_id } : {}),
+        ...(runtime.scope.host !== null ? { host: runtime.scope.host } : {}),
         collectLimit: SCAN_MAX_EVENTS,
       },
       (event) => {
@@ -577,7 +673,8 @@ const getFileMetadataTool: ToolDefinition = {
       files,
       total_files: all.length,
       limit,
-      has_more: all.length > limit,
+      has_more: all.length > limit || scan.truncated,
+      scan_truncated: scan.truncated,
       content_included: false,
     }
   },
@@ -623,6 +720,8 @@ const getNetworkSummaryTool: ToolDefinition = {
         to: range.to,
         kind: 'net.connect',
         ...(pid !== undefined ? { pid } : {}),
+        ...(runtime.scope.trace_id !== null ? { trace_id: runtime.scope.trace_id } : {}),
+        ...(runtime.scope.host !== null ? { host: runtime.scope.host } : {}),
         collectLimit: SCAN_MAX_EVENTS,
       },
       (event) => event.kind === 'net.connect' && event.net !== undefined,
@@ -710,6 +809,7 @@ const getNetworkSummaryTool: ToolDefinition = {
         ? { baseline_id: active.baseline.baseline_id, generation: active.generation }
         : null,
       endpoints: rows,
+      scan_truncated: scan.truncated,
       ...(includeDiff
         ? { baseline_diff: rows.filter((row) => row.in_baseline === false) }
         : {}),

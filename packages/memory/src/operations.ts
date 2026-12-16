@@ -18,6 +18,7 @@ import {
   type MemoryType,
   type SignalId,
 } from '@antibody/core'
+import { matchesGlob, validateGlobPattern } from '@antibody/tools'
 import type { FeedbackRow, MemoryItemRow, Store } from '@antibody/store'
 
 /** Only explicit human-controlled call sites (local CLI / UDS feedback) may write active memory. */
@@ -33,12 +34,13 @@ const MAX_SUMMARY_LENGTH = 1000
 const MAX_SCOPE_ITEMS = 16
 
 function assertHumanSource(source: string | undefined): void {
-  if (source === undefined) return
+  // `source` must be explicitly `'human'`: `undefined` (forgotten source) and
+  // model/tool/event values are rejected so the guard cannot be skipped.
   if (source !== HUMAN_MEMORY_SOURCE) {
     throw new AntibodyError(
       'E_FEEDBACK_INVALID',
       `only explicit human feedback/CLI/UDS may write active memory items (rejected source: ${String(source)})`,
-      { source },
+      { source: source ?? null },
     )
   }
 }
@@ -217,34 +219,37 @@ export function createMemoryItem(store: Store, input: CreateMemoryInput): Create
       created_at: createdAt,
     })
   }
-  const previousGeneration = memoryGeneration(store)
-  const generation = previousGeneration + 1
-  const item = validateMemoryItem({
-    schema: 'antibody.memory.v1',
-    id: memoryIdFor({
+  return store.transaction(() => {
+    // Generation is read inside the writer transaction: concurrent writers
+    // (multiple connections/processes) are serialized by SQLite and can never
+    // allocate the same generation.
+    const previousGeneration = memoryGeneration(store)
+    const generation = previousGeneration + 1
+    const item = validateMemoryItem({
+      schema: 'antibody.memory.v1',
+      id: memoryIdFor({
+        type: input.type,
+        scope: input.scope,
+        content: input.content,
+        source_feedback_id: sourceFeedbackId,
+        actor,
+        created_at: createdAt,
+      }),
       type: input.type,
       scope: input.scope,
       content: input.content,
       source_feedback_id: sourceFeedbackId,
       actor,
+      active: input.active !== false,
       created_at: createdAt,
-    }),
-    type: input.type,
-    scope: input.scope,
-    content: input.content,
-    source_feedback_id: sourceFeedbackId,
-    actor,
-    active: input.active !== false,
-    created_at: createdAt,
-    generation,
-  })
-  if (store.getMemoryItem(item.id)) {
-    throw new AntibodyError('E_FEEDBACK_INVALID', `memory item already exists: ${item.id}`, { memory_id: item.id })
-  }
-  store.transaction(() => {
+      generation,
+    })
+    if (store.getMemoryItem(item.id)) {
+      throw new AntibodyError('E_FEEDBACK_INVALID', `memory item already exists: ${item.id}`, { memory_id: item.id })
+    }
     store.insertMemoryItem(toMemoryRow(item))
+    return { memory: item, generation, previous_generation: previousGeneration }
   })
-  return { memory: item, generation, previous_generation: previousGeneration }
 }
 
 export interface RevokeMemoryInput {
@@ -271,10 +276,6 @@ export interface RevokeMemoryResult {
  */
 export function revokeMemoryItem(store: Store, input: RevokeMemoryInput): RevokeMemoryResult {
   assertHumanSource(input.source)
-  const existing = store.getMemoryItem(input.id)
-  if (!existing) {
-    throw new AntibodyError('E_FEEDBACK_INVALID', `memory item not found: ${input.id}`, { memory_id: input.id })
-  }
   const actor = typeof input.actor === 'string' && input.actor.trim().length > 0 ? input.actor.trim() : DEFAULT_FEEDBACK_ACTOR
   const revokedAt = input.now ?? new Date().toISOString()
   if (!TIMESTAMP_RE.test(revokedAt)) {
@@ -282,40 +283,44 @@ export function revokeMemoryItem(store: Store, input: RevokeMemoryInput): Revoke
       revoked_at: revokedAt,
     })
   }
-  const previousGeneration = memoryGeneration(store)
-  if (!existing.active) {
-    const current = toMemoryItem(existing)
-    if (!current) {
-      throw new AntibodyError('E_INTERNAL', `stored memory item ${input.id} failed memory.v1 validation`)
+  return store.transaction(() => {
+    const existing = store.getMemoryItem(input.id)
+    if (!existing) {
+      throw new AntibodyError('E_FEEDBACK_INVALID', `memory item not found: ${input.id}`, { memory_id: input.id })
+    }
+    const previousGeneration = memoryGeneration(store)
+    if (!existing.active) {
+      const current = toMemoryItem(existing)
+      if (!current) {
+        throw new AntibodyError('E_INTERNAL', `stored memory item ${input.id} failed memory.v1 validation`)
+      }
+      return {
+        memory: current,
+        idempotent: true,
+        already_revoked: true,
+        generation: previousGeneration,
+        previous_generation: previousGeneration,
+        actor: existing.actor,
+        revoked_at: existing.created_at,
+      }
+    }
+    const generation = previousGeneration + 1
+    store.revokeMemoryItem(input.id, generation)
+    const updatedRow = store.getMemoryItem(input.id)
+    const updated = updatedRow ? toMemoryItem(updatedRow) : null
+    if (!updated) {
+      throw new AntibodyError('E_INTERNAL', `revoked memory item ${input.id} failed memory.v1 validation`)
     }
     return {
-      memory: current,
-      idempotent: true,
-      already_revoked: true,
-      generation: previousGeneration,
+      memory: updated,
+      idempotent: false,
+      already_revoked: false,
+      generation,
       previous_generation: previousGeneration,
-      actor: existing.actor,
-      revoked_at: existing.created_at,
+      actor,
+      revoked_at: revokedAt,
     }
-  }
-  const generation = previousGeneration + 1
-  store.transaction(() => {
-    store.revokeMemoryItem(input.id, generation)
   })
-  const updatedRow = store.getMemoryItem(input.id)
-  const updated = updatedRow ? toMemoryItem(updatedRow) : null
-  if (!updated) {
-    throw new AntibodyError('E_INTERNAL', `revoked memory item ${input.id} failed memory.v1 validation`)
-  }
-  return {
-    memory: updated,
-    idempotent: false,
-    already_revoked: false,
-    generation,
-    previous_generation: previousGeneration,
-    actor,
-    revoked_at: revokedAt,
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -339,40 +344,6 @@ export function checkSuppression(store: Store, caseRecord: AntibodyCase): Memory
     return item
   }
   return null
-}
-
-function globToRegExp(pattern: string): RegExp {
-  let out = '^'
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!
-    if (ch === '*') {
-      if (pattern[i + 1] === '*') {
-        i++
-        if (pattern[i + 1] === '/') {
-          i++
-          out += '(?:.*/)?'
-        } else {
-          out += '.*'
-        }
-      } else {
-        out += '[^/]*'
-      }
-    } else if (ch === '?') {
-      out += '[^/]'
-    } else {
-      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    }
-  }
-  out += '$'
-  return new RegExp(out)
-}
-
-function matchesGlob(path: string, pattern: string): boolean {
-  try {
-    return globToRegExp(pattern).test(path)
-  } catch {
-    return false
-  }
 }
 
 function matchesRemote(entry: string, query: string): boolean {
@@ -474,6 +445,7 @@ export function searchMemory(store: Store, query: SearchMemoryQuery = {}): Searc
   if (pathGlob !== undefined && (typeof pathGlob !== 'string' || pathGlob.length === 0)) {
     throw new AntibodyError('E_CONFIG_INVALID', 'pathGlob must be a non-empty string', { pathGlob })
   }
+  if (pathGlob !== undefined) validateGlobPattern(pathGlob)
   if (query.exe !== undefined && (typeof query.exe !== 'string' || query.exe.length === 0)) {
     throw new AntibodyError('E_CONFIG_INVALID', 'exe must be a non-empty string', { exe: query.exe })
   }

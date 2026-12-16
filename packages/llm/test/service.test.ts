@@ -822,3 +822,48 @@ describe('fixture sanity: N1 test fixture hashes are reproducible', () => {
     expect(SCHEMA_BASE_URI).toMatch(/^https:\/\//)
   })
 })
+
+describe('N14 captured outbound request redaction (H-1)', () => {
+  it('never passes raw credentials to adapters and captured exchanges show ***', async () => {
+    const dir = createTempDataDir()
+    const handle = await bootProfile('test', { dataDir: dir.path })
+    try {
+      const adapter = new ScriptedAdapter([{ content: 'ok', finishReason: 'stop' }])
+      handle.ctx.llm.setAdapter(adapter)
+      const exchanges: LlmExchange[] = []
+      handle.ctx.on('llm/post-response', (exchange) => exchanges.push(exchange))
+      const request = makeRequest({
+        messages: [
+          { role: 'system', content: 'system instructions' },
+          {
+            role: 'user',
+            content: 'Authorization: Bearer SECRET https://host/?api_key=SECRET foo&token=SECRET',
+          },
+          {
+            role: 'assistant',
+            toolCalls: [
+              {
+                id: 'call_1',
+                name: 'get_case',
+                arguments:
+                  '{"url":"https://host/?api_key=SECRET","header":"Authorization: Bearer SECRET"}',
+              },
+            ],
+          },
+          { role: 'tool', toolCallId: 'call_1', name: 'get_case', content: 'foo&token=SECRET' },
+        ],
+      })
+      await handle.ctx.llm.chat(request)
+      expect(exchanges).toHaveLength(1)
+      const captured = JSON.stringify(exchanges[0]!.request)
+      expect(captured).not.toContain('SECRET')
+      expect(captured).toContain('Authorization: ***')
+      expect(captured).toContain('api_key=***')
+      expect(captured).toContain('token=***')
+      expect(JSON.stringify(adapter.requests)).not.toContain('SECRET')
+    } finally {
+      await handle.dispose()
+      dir.cleanup()
+    }
+  })
+})

@@ -1,15 +1,193 @@
+import { AntibodyError } from '@antibody/core'
+
 /**
  * Deterministic path-glob and CIDR matching helpers used by attention signals
  * and baseline learning (architecture §6.3). No external dependencies and no
  * network access.
+ *
+ * Path globs are matched with a bounded dynamic-programming matcher instead of
+ * a backtracking RegExp so model-controlled `path_glob` values cannot trigger
+ * catastrophic backtracking (ReDoS). Pattern complexity is capped (wildcard
+ * segments / length) and the compiled-token cache is LRU-bounded.
  */
 
-const GLOB_CACHE = new Map<string, RegExp>()
+export const MAX_GLOB_PATTERN_LENGTH = 512
+export const MAX_GLOB_WILDCARD_SEGMENTS = 16
 
-/** Compile a path glob (`*` = non-slash chars, `**` = any chars, `?` = one non-slash char). */
-export function globToRegExp(pattern: string): RegExp {
+export const GLOB_CACHE_LIMIT = 256
+
+type GlobToken =
+  | { kind: 'lit'; text: string }
+  | { kind: 'q' }
+  | { kind: 'star' }
+  | { kind: 'dstar' }
+  | { kind: 'dird' }
+
+interface CompiledGlob {
+  tokens: GlobToken[]
+  wildcardSegments: number
+}
+
+const GLOB_CACHE = new Map<string, CompiledGlob>()
+
+export interface GlobComplexity {
+  ok: boolean
+  reason?: string
+  pattern_length: number
+  wildcard_segments: number
+}
+
+/** Static complexity/complexity pre-check shared by tool argument validation. */
+export function checkGlobComplexity(pattern: string): GlobComplexity {
+  if (typeof pattern !== 'string' || pattern.length === 0) {
+    return { ok: false, reason: 'glob pattern must be a non-empty string', pattern_length: 0, wildcard_segments: 0 }
+  }
+  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
+    return {
+      ok: false,
+      reason: `glob pattern length ${pattern.length} exceeds ${MAX_GLOB_PATTERN_LENGTH}`,
+      pattern_length: pattern.length,
+      wildcard_segments: 0,
+    }
+  }
+  let wildcardSegments = 0
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] !== '*') continue
+    // Count each star run (`*`, `**`, `**/`) once.
+    wildcardSegments += 1
+    while (i + 1 < pattern.length && pattern[i + 1] === '*') i++
+  }
+  if (wildcardSegments > MAX_GLOB_WILDCARD_SEGMENTS) {
+    return {
+      ok: false,
+      reason: `glob pattern has ${wildcardSegments} wildcard segments (max ${MAX_GLOB_WILDCARD_SEGMENTS})`,
+      pattern_length: pattern.length,
+      wildcard_segments: wildcardSegments,
+    }
+  }
+  return { ok: true, pattern_length: pattern.length, wildcard_segments: wildcardSegments }
+}
+
+/** Reject over-complex globs at tool boundaries with `E_TOOL_DENIED`. */
+export function validateGlobPattern(pattern: unknown): void {
+  if (typeof pattern !== 'string') {
+    throw new AntibodyError('E_TOOL_DENIED', 'path_glob must be a string')
+  }
+  const check = checkGlobComplexity(pattern)
+  if (!check.ok) {
+    throw new AntibodyError('E_TOOL_DENIED', `path_glob rejected: ${check.reason}`, {
+      max_pattern_length: MAX_GLOB_PATTERN_LENGTH,
+      max_wildcard_segments: MAX_GLOB_WILDCARD_SEGMENTS,
+      pattern_length: check.pattern_length,
+      wildcard_segments: check.wildcard_segments,
+    })
+  }
+}
+
+function pushToken(tokens: GlobToken[], token: GlobToken): void {
+  const prev = tokens[tokens.length - 1]
+  if (token.kind === 'lit') {
+    if (typeof token.text !== 'string' || token.text.length === 0) return
+    if (prev && prev.kind === 'lit') {
+      prev.text += token.text
+      return
+    }
+    tokens.push({ kind: 'lit', text: token.text })
+    return
+  }
+  if (token.kind === 'star') {
+    if (prev && (prev.kind === 'star' || prev.kind === 'dstar')) return
+    tokens.push(token)
+    return
+  }
+  if (token.kind === 'dstar') {
+    if (prev && prev.kind === 'dstar') return
+    if (prev && prev.kind === 'star') {
+      tokens[tokens.length - 1] = { kind: 'dstar' }
+      return
+    }
+    if (prev && prev.kind === 'dird') {
+      // `**/` followed by `**` is still a single any-char star.
+      tokens[tokens.length - 1] = { kind: 'dstar' }
+      return
+    }
+    tokens.push(token)
+    return
+  }
+  if (token.kind === 'dird') {
+    if (prev && (prev.kind === 'dird' || prev.kind === 'dstar')) return
+    tokens.push(token)
+    return
+  }
+  tokens.push(token)
+}
+
+function compileGlob(pattern: string): CompiledGlob | null {
+  const check = checkGlobComplexity(pattern)
+  if (!check.ok) return null
+  const tokens: GlobToken[] = []
+  let i = 0
+  while (i < pattern.length) {
+    const ch = pattern[i]!
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        i += 2
+        if (pattern[i] === '/') {
+          i += 1
+          pushToken(tokens, { kind: 'dird' })
+        } else {
+          pushToken(tokens, { kind: 'dstar' })
+        }
+      } else {
+        i += 1
+        pushToken(tokens, { kind: 'star' })
+      }
+    } else if (ch === '?') {
+      i += 1
+      pushToken(tokens, { kind: 'q' })
+    } else {
+      i += 1
+      pushToken(tokens, { kind: 'lit', text: ch })
+    }
+  }
+  return { tokens, wildcardSegments: check.wildcard_segments }
+}
+
+function compiledFor(pattern: string): CompiledGlob | null {
   const cached = GLOB_CACHE.get(pattern)
-  if (cached) return cached
+  if (cached) {
+    // Refresh LRU order.
+    GLOB_CACHE.delete(pattern)
+    GLOB_CACHE.set(pattern, cached)
+    return cached
+  }
+  const compiled = compileGlob(pattern)
+  if (!compiled) return null
+  if (GLOB_CACHE.size >= GLOB_CACHE_LIMIT) {
+    const oldest = GLOB_CACHE.keys().next().value
+    if (oldest !== undefined) GLOB_CACHE.delete(oldest)
+  }
+  GLOB_CACHE.set(pattern, compiled)
+  return compiled
+}
+
+/** Number of patterns currently held in the bounded glob compilation cache. */
+export function globCacheSize(): number {
+  return GLOB_CACHE.size
+}
+
+/**
+ * Compile a path glob (`*` = non-slash chars, `**` = any chars, double-star-slash =
+ * any directory prefix, `?` = one non-slash char) into an anchored RegExp. Kept for
+ * API compatibility; runtime matching uses the bounded DP matcher below.
+ */
+export function globToRegExp(pattern: string): RegExp {
+  if (!checkGlobComplexity(pattern).ok) {
+    throw new AntibodyError('E_TOOL_DENIED', `glob pattern rejected: ${checkGlobComplexity(pattern).reason}`, {
+      max_pattern_length: MAX_GLOB_PATTERN_LENGTH,
+      max_wildcard_segments: MAX_GLOB_WILDCARD_SEGMENTS,
+    })
+  }
   let out = '^'
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i]!
@@ -18,7 +196,7 @@ export function globToRegExp(pattern: string): RegExp {
         i++
         if (pattern[i + 1] === '/') {
           i++
-          out += '(?:.*/)?'
+          out += '(?:[^/]*/)*'
         } else {
           out += '.*'
         }
@@ -32,13 +210,60 @@ export function globToRegExp(pattern: string): RegExp {
     }
   }
   out += '$'
-  const compiled = new RegExp(out)
-  GLOB_CACHE.set(pattern, compiled)
-  return compiled
+  return new RegExp(out)
+}
+
+function matchTokens(path: string, tokens: readonly GlobToken[]): boolean {
+  const n = path.length
+  // Literal-only fast path.
+  if (tokens.length === 0) return n === 0
+  if (tokens.length === 1 && tokens[0]!.kind === 'lit') return path === tokens[0]!.text
+
+  const m = tokens.length
+  let next = new Uint8Array(n + 1)
+  next[n] = 1
+  for (let ti = m - 1; ti >= 0; ti--) {
+    const token = tokens[ti]!
+    const cur = new Uint8Array(n + 1)
+    if (token.kind === 'lit') {
+      const text = token.text
+      const tlen = text.length
+      for (let pi = 0; pi + tlen <= n; pi++) {
+        if (next[pi + tlen] === 1 && path.startsWith(text, pi)) cur[pi] = 1
+      }
+    } else if (token.kind === 'q') {
+      for (let pi = 0; pi < n; pi++) {
+        if (next[pi + 1] === 1 && path[pi] !== '/') cur[pi] = 1
+      }
+    } else if (token.kind === 'star') {
+      cur[n] = next[n]!
+      for (let pi = n - 1; pi >= 0; pi--) {
+        const consume = path[pi] !== '/' && cur[pi + 1] === 1
+        cur[pi] = next[pi] === 1 || consume ? 1 : 0
+      }
+    } else if (token.kind === 'dstar') {
+      cur[n] = next[n]!
+      for (let pi = n - 1; pi >= 0; pi--) {
+        cur[pi] = next[pi] === 1 || cur[pi + 1] === 1 ? 1 : 0
+      }
+    } else {
+      // `**/` = optional any-chars directory prefix `(?:.*/)?`.
+      cur[n] = next[n]!
+      let best = false
+      for (let pi = n - 1; pi >= 0; pi--) {
+        if (path[pi] === '/' && next[pi + 1] === 1) best = true
+        cur[pi] = next[pi] === 1 || best ? 1 : 0
+      }
+    }
+    next = cur
+  }
+  return next[0] === 1
 }
 
 export function matchesGlob(path: string, pattern: string): boolean {
-  return globToRegExp(pattern).test(path)
+  const compiled = compiledFor(pattern)
+  if (!compiled) return false
+  return matchTokens(path, compiled.tokens)
 }
 
 function parseIpv4(input: string): number | null {

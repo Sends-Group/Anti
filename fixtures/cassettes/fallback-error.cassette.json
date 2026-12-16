@@ -2,7 +2,7 @@
   "schema": "antibody.cassette.v1",
   "cassette_id": "fallback-error-v1",
   "prompt_version": "triage-v1",
-  "tools_version": "tools-c8cd332b6b919177",
+  "tools_version": "tools-57a80e279b52716e",
   "model": "antibody-triage",
   "created_at": "2026-12-16T05:00:11.000Z",
   "entries": [
@@ -10,9 +10,9 @@
       "schema": "antibody.llm_cassette_entry.v1",
       "case_id": "case_2319a88aef29fa00",
       "step": 1,
-      "request_hash": "a5c978e0a1914244f98e6d9c7d2ff8a98c4b2c1e74d7cb36514cdfd870bf05b9",
+      "request_hash": "a1aabbae5db84fdbdd2b931c57b199755ef65084c457fd480c57be1d94fea7bf",
       "prompt_version": "triage-v1",
-      "tools_version": "tools-c8cd332b6b919177",
+      "tools_version": "tools-57a80e279b52716e",
       "model": "antibody-triage",
       "response": {
         "content": null,

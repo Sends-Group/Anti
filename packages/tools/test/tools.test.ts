@@ -4,6 +4,7 @@ import {
   AntibodyError,
   FIXED_TOOL_ALLOWLIST,
   canonicalJson,
+  eventSchema,
   sha256Hex,
   validatePolicy,
   type AntibodyCase,
@@ -11,9 +12,9 @@ import {
   type ToolCallRequest,
 } from '@antibody/core'
 import { createProfileContext, type ProfileContext } from '@antibody/control'
-import { StoreService } from '@antibody/store'
+import { StoreService, openStore } from '@antibody/store'
 import { PolicyService } from '@antibody/policy'
-import { SourcesService, loadTraceFile } from '@antibody/source'
+import { SourcesService, loadTraceFile, normalizeEvent } from '@antibody/source'
 import { CasesService } from '@antibody/cases'
 import { LlmService } from '@antibody/llm'
 import { ToolsService } from '@antibody/tools'
@@ -21,10 +22,16 @@ import { createTempDataDir, fixturePath, readFixtureJson } from '@antibody/testk
 import {
   BUILTIN_TOOL_NAMES,
   QUERY_MAX_LIMIT,
+  sanitizeToolValue,
   validateJsonSchema,
   type ToolDefinition,
   type ToolExecuteOptions,
 } from '@antibody/tools'
+import {
+  GLOB_CACHE_LIMIT,
+  globCacheSize,
+  matchesGlob,
+} from '@antibody/cases'
 import type { ToolResult } from '@antibody/core'
 
 const cleanPath = fixturePath('traces', 'clean.trace.ndjson')
@@ -969,5 +976,433 @@ describe('pipeline guards, denials, timeouts, truncation and audit (N5)', () => 
       expect(validateJsonSchema(query, { from: 'not-a-timestamp' }).length).toBeGreaterThan(0)
       expect(validateJsonSchema(query, { unknown: true }).length).toBeGreaterThan(0)
     })
+  })
+})
+
+describe('N14 security hardening regressions (tools)', () => {
+  it('H-1: redacts credentials in tool results while normalized event metadata stays clean', async () => {
+    await withAttackContext(async ({ handle, invoke }) => {
+      const raw = {
+        schema: 'antibody.event.v1',
+        event_id: 'ev_1f95cdbe_00000050',
+        ts: '2026-12-16T05:00:10.500Z',
+        source: 'replay',
+        host: 'host-lab-01',
+        collector: 'replay',
+        kind: 'process.exec',
+        process: {
+          pid: 9100,
+          ppid: 1,
+          uid: 1000,
+          exe: '/usr/bin/curl',
+          exe_sha256: 'e'.repeat(64),
+          argv: [
+            'curl',
+            '-H',
+            'Authorization: Bearer SECRET',
+            '--url=https://host/?api_key=SECRET',
+          ],
+          cwd: '/tmp/?token=SECRET',
+          start_time_ticks: 9100,
+        },
+        trace: { trace_id: 'trace-attack-v1', seq: 50 },
+      }
+      const normalized = normalizeEvent(raw, { traceId: 'trace-attack-v1', seq: 50 })
+      const serializedEvent = JSON.stringify(normalized)
+      expect(serializedEvent).not.toContain('SECRET')
+      expect(serializedEvent).toContain('Authorization: ***')
+      expect(serializedEvent).toContain('api_key=***')
+      expect(serializedEvent).toContain('token=***')
+
+      expect(handle.ctx.store.insertEvents([normalized]).inserted).toBe(1)
+      const result = await invoke('query_events', {})
+      expect(result.ok).toBe(true)
+      expect(result.content).not.toContain('SECRET')
+      expect(result.content).toContain('***')
+    })
+  })
+
+  it('H-2/M-4: rejects pathological globs quickly, bounds cache and times out slow sync handlers/hooks', async () => {
+    await withAttackContext(
+      async ({ handle, invoke }) => {
+        const pathological = '**/'.repeat(100) + 'x'
+        const started = Date.now()
+        const query = await invoke('query_events', { path_glob: pathological })
+        expect(Date.now() - started).toBeLessThan(100)
+        expect(query.ok).toBe(false)
+        expect(query.error_code).toBe('E_TOOL_DENIED')
+        const fileQuery = await invoke('get_file_metadata', { path_glob: pathological })
+        expect(fileQuery.error_code).toBe('E_TOOL_DENIED')
+
+        // Shared matcher also returns quickly and the compilation cache stays bounded.
+        const t0 = Date.now()
+        expect(matchesGlob('/tmp/' + 'a/'.repeat(90) + 'end', pathological)).toBe(false)
+        expect(Date.now() - t0).toBeLessThan(100)
+        for (let i = 0; i < 600; i++) matchesGlob('/tmp/x/y', `/tmp/*${i}/?`)
+        expect(globCacheSize()).toBeLessThanOrEqual(GLOB_CACHE_LIMIT)
+
+        // Slow synchronous handler still returns E_TOOL_TIMEOUT.
+        const dispose = handle.ctx.tools.registerTool({
+          name: 'search_memory',
+          version: 'v1',
+          description: 'slow sync test tool',
+          readOnly: true,
+          parameters: { type: 'object', additionalProperties: false },
+          execute: () => {
+            const end = Date.now() + 60
+            while (Date.now() < end) {
+              // block the event loop synchronously
+            }
+            return { memories: [] }
+          },
+        })
+        try {
+          const slow = await invoke('search_memory', {}, { timeoutMs: 15 })
+          expect(slow.ok).toBe(false)
+          expect(slow.error_code).toBe('E_TOOL_TIMEOUT')
+          const row = handle.ctx.store
+            .listLlmSteps(ATTACK_CASE_ID, 100)
+            .filter((entry) => entry.tool_name === 'search_memory')
+            .at(-1)!
+          expect(row).toMatchObject({ tool_status: 'timeout', error_code: 'E_TOOL_TIMEOUT' })
+        } finally {
+          dispose()
+        }
+
+        // Slow pre-execute hook is bounded by the same call timeout budget.
+        const offHook = handle.ctx.on('tools/pre-execute', async () => new Promise(() => {}))
+        try {
+          const hookTimeout = await invoke('query_events', {}, { timeoutMs: 20 })
+          expect(hookTimeout.ok).toBe(false)
+          expect(hookTimeout.error_code).toBe('E_TOOL_TIMEOUT')
+        } finally {
+          offHook()
+        }
+      },
+      {},
+      false,
+    )
+  })
+
+  it('M-3: paginates >5000 events via SQL keyset cursor and reports scan_truncated', async () => {
+    await withAttackContext(async ({ handle, invoke }) => {
+      const extra: AntibodyEvent[] = []
+      for (let i = 0; i < 6000; i++) {
+        extra.push(
+          eventSchema.parse({
+            schema: 'antibody.event.v1',
+            event_id: `ev_1f95cdbe_${String(100 + i).padStart(8, '0')}`,
+            ts: '2026-12-16T05:00:10.500Z',
+            source: 'replay',
+            host: 'host-lab-01',
+            collector: 'replay',
+            kind: 'file.access',
+            process: {
+              pid: 9200,
+              ppid: 1,
+              uid: 1000,
+              exe: '/usr/bin/cat',
+              exe_sha256: 'd'.repeat(64),
+              argv: ['/usr/bin/cat', `/tmp/ev-${i}`],
+              cwd: '/tmp',
+              start_time_ticks: 9200,
+            },
+            file: { path: `/tmp/ev-${i}`, op: 'open', flags: ['O_RDONLY'] },
+            trace: { trace_id: 'trace-attack-v1', seq: 100 + i },
+          }),
+        )
+      }
+      expect(handle.ctx.store.insertEvents(extra).inserted).toBe(6000)
+
+      const ids: string[] = []
+      let cursor: string | null = null
+      let pages = 0
+      for (;;) {
+        const result = await invoke(
+          'query_events',
+          { limit: 500, ...(cursor !== null ? { cursor } : {}) },
+          { maxResultBytes: 1_048_576 },
+        )
+        expect(result.ok).toBe(true)
+        const page = JSON.parse(result.content)
+        ids.push(...page.events.map((event: AntibodyEvent) => event.event_id))
+        pages += 1
+        if (!page.has_more) break
+        expect(page.next_cursor).not.toBeNull()
+        cursor = page.next_cursor
+        if (pages > 30) throw new Error('pagination did not terminate')
+      }
+      expect(pages).toBeGreaterThan(10)
+      expect(ids).toHaveLength(6003)
+      expect(new Set(ids).size).toBe(6003)
+      expect(ids).toContain('ev_1f95cdbe_00006099')
+
+      const truncated = await invoke('query_events', { remote: '203.0.113.99' })
+      const truncatedPayload = JSON.parse(truncated.content)
+      expect(truncated.ok).toBe(true)
+      expect(truncatedPayload.scan_truncated).toBe(true)
+      expect(truncatedPayload.has_more).toBe(true)
+
+      const filesScan = await invoke('get_file_metadata', { path_glob: '/no-match/*' })
+      const filesPayload = JSON.parse(filesScan.content)
+      expect(filesScan.ok).toBe(true)
+      expect(filesPayload.scan_truncated).toBe(true)
+      expect(filesPayload.has_more).toBe(true)
+    })
+  })
+
+  it('M-5/M-6: preserves injected error codes, distinguishes scope denials and caps audited tool names', async () => {
+    await withAttackContext(async ({ handle, invoke, caseRecord }) => {
+      const offGuard = handle.ctx.on('tools/pre-execute', async () => {
+        throw new AntibodyError('E_DB_ERROR', 'injected db failure')
+      })
+      try {
+        const failed = await invoke('get_case', {})
+        expect(failed.ok).toBe(false)
+        expect(failed.error_code).toBe('E_DB_ERROR')
+        const errRow = handle.ctx.store
+          .listLlmSteps(ATTACK_CASE_ID, 100)
+          .filter((row) => row.tool_name === 'get_case')
+          .at(-1)!
+        expect(errRow).toMatchObject({ tool_status: 'error', error_code: 'E_DB_ERROR' })
+      } finally {
+        offGuard()
+      }
+
+      const outOfScope = await invoke('query_events', {
+        from: '2026-12-16T04:00:00.000Z',
+        to: '2026-12-16T05:00:10.900Z',
+      })
+      expect(outOfScope.error_code).toBe('E_TOOL_DENIED')
+      const scopeRow = handle.ctx.store
+        .listLlmSteps(ATTACK_CASE_ID, 100)
+        .filter((row) => row.tool_name === 'query_events')
+        .at(-1)!
+      expect(scopeRow.tool_status).toBe('scope_denied')
+
+      const longName = `unknown_${'x'.repeat(300)}`
+      const longResult = await handle.ctx.tools.execute(
+        {
+          id: 'call_long_name',
+          name: longName,
+          arguments: '{}',
+          case_id: ATTACK_CASE_ID,
+          run_id: 'run_tools_test1',
+        },
+        { case: caseRecord },
+      )
+      expect(longResult.error_code).toBe('E_TOOL_DENIED')
+      const longRow = handle.ctx.store
+        .listLlmSteps(ATTACK_CASE_ID, 100)
+        .filter((row) => row.tool_name !== null)
+        .at(-1)!
+      expect(longRow.tool_name!.length).toBeLessThanOrEqual(128)
+    })
+  })
+
+  it('M-6: exposes audit write failures explicitly instead of dropping the result', async () => {
+    await withAttackContext(async ({ handle, invoke }) => {
+      const store = handle.ctx.store as unknown as {
+        insertLlmStep: (row: unknown) => void
+      }
+      const original = store.insertLlmStep
+      let failed = false
+      store.insertLlmStep = (...args: unknown[]) => {
+        if (!failed) {
+          failed = true
+          throw new AntibodyError('E_DB_ERROR', 'audit write failed')
+        }
+        return (original as (...a: unknown[]) => void).apply(store, args)
+      }
+      try {
+        const result = await invoke('get_case', {})
+        expect(result.ok).toBe(true)
+        expect(result.audit_error).toContain('audit write failed')
+        expect(handle.ctx.tools.getLastAuditError()).toContain('audit write failed')
+      } finally {
+        store.insertLlmStep = original
+      }
+    })
+  })
+
+  it('L-1/L-5: sanitizes sensitive arrays/objects/prototype keys, freezes tool views and bounds get_case', async () => {
+    await withAttackContext(async ({ handle, caseRecord }) => {
+      const sanitized = sanitizeToolValue({
+        password: ['raw-password-1', 'raw-password-2'],
+        api_key: { nested: 'raw-api-key' },
+        env: 'RAW_ENV',
+        stdout: 'RAW_STDOUT',
+        note: 'keep',
+      })
+      expect(sanitized.changed).toBe(true)
+      const serialized = JSON.stringify(sanitized.value)
+      expect(serialized).not.toMatch(/raw-password|raw-api-key|RAW_ENV|RAW_STDOUT/)
+      expect(sanitized.value).toMatchObject({ password: '***', api_key: '***', note: 'keep' })
+      expect((sanitized.value as Record<string, unknown>).env).toBeUndefined()
+
+      const polluted = sanitizeToolValue(JSON.parse('{"__proto__":{"polluted":true},"token":"raw"}'))
+      expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+      expect(JSON.stringify(polluted.value)).not.toContain('polluted')
+
+      const view = handle.ctx.tools.getTool('get_case')!
+      expect(Object.isFrozen(view)).toBe(true)
+      expect(() => {
+        ;(view.parameters as { properties: Record<string, unknown> }).properties.injected = {
+          type: 'string',
+        }
+      }).toThrow(TypeError)
+      const again = handle.ctx.tools.getTool('get_case')!
+      expect((again.parameters as { properties: Record<string, unknown> }).properties.injected).toBeUndefined()
+
+      const big = structuredClone(caseRecord)
+      big.context.file_paths = Array.from(
+        { length: 64 },
+        (_, i) => `/tmp/${'a'.repeat(500)}-${i}`,
+      )
+      big.subject.argv = Array.from({ length: 200 }, (_, i) => `arg-${i}-${'b'.repeat(200)}`)
+      const bigResult = await handle.ctx.tools.execute(
+        {
+          id: 'call_big_case',
+          name: 'get_case',
+          arguments: '{}',
+          case_id: ATTACK_CASE_ID,
+          run_id: 'run_tools_test1',
+        },
+        { case: big },
+      )
+      expect(bigResult.ok).toBe(true)
+      expect(bigResult.truncated).toBe(false)
+      expect(Buffer.byteLength(bigResult.content, 'utf8')).toBeLessThanOrEqual(16_384)
+      const bigPayload = JSON.parse(bigResult.content)
+      expect(bigPayload.case.case_id).toBe(ATTACK_CASE_ID)
+      expect(bigPayload.truncated_fields).toEqual(
+        expect.arrayContaining(['subject.argv', 'context.file_paths']),
+      )
+    })
+  })
+
+  it('L-6: binds tool event queries to the Case trace and host binding', async () => {
+    await withAttackContext(async ({ handle, invoke }) => {
+      const foreignTrace = eventSchema.parse({
+        schema: 'antibody.event.v1',
+        event_id: 'ev_deadbeef_00000001',
+        ts: '2026-12-16T05:00:10.500Z',
+        source: 'replay',
+        host: 'host-lab-01',
+        collector: 'replay',
+        kind: 'process.exec',
+        process: {
+          pid: 9300,
+          ppid: 1,
+          uid: 1000,
+          exe: '/usr/bin/true',
+          exe_sha256: 'f'.repeat(64),
+          argv: ['/usr/bin/true'],
+          cwd: '/tmp',
+          start_time_ticks: 9300,
+        },
+        trace: { trace_id: 'trace-foreign-v1', seq: 0 },
+      })
+      const foreignHost = eventSchema.parse({
+        ...foreignTrace,
+        event_id: 'ev_deadbeef_00000002',
+        host: 'host-foreign-01',
+        trace: { trace_id: 'trace-attack-v1', seq: 99 },
+      })
+      expect(handle.ctx.store.insertEvents([foreignTrace, foreignHost]).inserted).toBe(2)
+      const result = await invoke('query_events', {})
+      expect(result.ok).toBe(true)
+      const payload = JSON.parse(result.content)
+      const ids = payload.events.map((event: AntibodyEvent) => event.event_id)
+      expect(ids).not.toContain(foreignTrace.event_id)
+      expect(ids).not.toContain(foreignHost.event_id)
+      expect(ids).toEqual(
+        expect.arrayContaining([
+          'ev_1f95cdbe_00000001',
+          'ev_1f95cdbe_00000002',
+          'ev_1f95cdbe_00000003',
+        ]),
+      )
+    })
+  })
+
+  it('L-1: tools_version changes when a registered tool execute implementation changes', async () => {
+    await withAttackContext(
+      async ({ handle }) => {
+        const { ctx } = handle
+        const baseVersion = ctx.tools.toolsVersion()
+        const baseDef: ToolDefinition = {
+          name: 'search_memory',
+          version: 'v1',
+          description: 'implementation fingerprint test',
+          readOnly: true,
+          parameters: { type: 'object', additionalProperties: false },
+          execute: () => ({ memories: ['a'] }),
+        }
+        const disposeA = ctx.tools.registerTool(baseDef)
+        expect(ctx.tools.toolsVersion()).not.toBe(baseVersion)
+        const versionA = ctx.tools.toolsVersion()
+        disposeA()
+        const disposeB = ctx.tools.registerTool({
+          ...baseDef,
+          execute: () => ({ memories: ['b'] }),
+        })
+        expect(ctx.tools.toolsVersion()).not.toBe(versionA)
+        const versionB = ctx.tools.toolsVersion()
+        expect(versionB).not.toBe(baseVersion)
+        disposeB()
+        expect(ctx.tools.toolsVersion()).toBe(baseVersion)
+      },
+      {},
+      false,
+    )
+  })
+})
+
+describe('N14 graceful tool shutdown (M-6)', () => {
+  it('waits for in-flight tool executions and their audit rows before disposal completes', async () => {
+    const dir = createTempDataDir()
+    const raw = readFixtureJson<Record<string, any>>('configs', 'policy.replay.json')
+    const policy = { ...raw, data_dir: dir.path }
+    const noMemory = await createNoMemoryContext(policy, dir.path)
+    try {
+      const caseRecord = readFixtureJson<AntibodyCase>('cases', 'attack.case.json')
+      noMemory.ctx.tools.registerTool({
+        name: 'search_memory',
+        version: 'v1',
+        description: 'slow async shutdown test tool',
+        readOnly: true,
+        parameters: { type: 'object', additionalProperties: false },
+        execute: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50))
+          return { memories: [] }
+        },
+      })
+      const pending = noMemory.ctx.tools.execute(
+        {
+          id: 'call_slow_shutdown',
+          name: 'search_memory',
+          arguments: '{}',
+          case_id: caseRecord.case_id,
+          run_id: 'run_toolslow01',
+        },
+        { case: caseRecord },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      await noMemory.dispose()
+      const result = await pending
+      expect(result.ok).toBe(true)
+      expect(result.truncated).toBe(false)
+      const store = openStore({ dataDir: dir.path, readOnly: true })
+      try {
+        const rows = store.listLlmSteps(caseRecord.case_id, 50)
+        expect(rows.some((row) => row.tool_name === 'search_memory' && row.tool_status === 'ok')).toBe(true)
+      } finally {
+        store.close()
+      }
+    } finally {
+      await noMemory.dispose().catch(() => undefined)
+      dir.cleanup()
+    }
   })
 })

@@ -86,6 +86,8 @@ export interface RunStats {
   cases_created: number
   case_ids: string[]
   windows_open: number
+  windows_evicted: number
+  events_dropped: number
 }
 
 interface ActorWindowState {
@@ -96,6 +98,7 @@ interface ActorWindowState {
   traceId: string | null
   hostId: string
   windowStartMs: number
+  windowStartWallMs: number
   windowStartTs: string
   windowEndTs: string
   eventCount: number
@@ -105,6 +108,7 @@ interface ActorWindowState {
 const MAX_WINDOW_EVENTS = 4096
 const MAX_CONTEXT_ITEMS = 64
 const MAX_INDEX_PIDS = 8192
+export const MAX_ACTOR_WINDOWS = 2048
 
 function defaultSignalsConfig(): SignalsConfig {
   return {
@@ -194,11 +198,25 @@ export class CasesService extends Service {
   private actorWindows = new Map<string, ActorWindowState>()
   private processIndex = new Map<number, ProcessSnapshot[]>()
   private ancestorPids = new Set<number>()
-  private runStats: RunStats = { cases_created: 0, case_ids: [], windows_open: 0 }
+  private runStats: RunStats = {
+    cases_created: 0,
+    case_ids: [],
+    windows_open: 0,
+    windows_evicted: 0,
+    events_dropped: 0,
+  }
+  private watermarkMs = Number.NEGATIVE_INFINITY
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(ctx: Context) {
     super(ctx, 'cases')
     ctx.on('event/ingested', (event: AntibodyEvent) => this.handleIngested(event))
+    ctx.effect(
+      () => () => {
+        this.clearFlushTimer()
+      },
+      'cases-watermark-flush-timer',
+    )
     try {
       this.refreshActiveFromStore()
     } catch (error) {
@@ -451,10 +469,18 @@ export class CasesService extends Service {
   /** Start a new logical ingestion run (resets per-run correlation/windows). */
   beginRun(options: CasesRunOptions = {}): void {
     const policy = this.ctx.policy.get()
+    this.clearFlushTimer()
     this.actorWindows.clear()
     this.processIndex.clear()
     this.ancestorPids.clear()
-    this.runStats = { cases_created: 0, case_ids: [], windows_open: 0 }
+    this.watermarkMs = Number.NEGATIVE_INFINITY
+    this.runStats = {
+      cases_created: 0,
+      case_ids: [],
+      windows_open: 0,
+      windows_evicted: 0,
+      events_dropped: 0,
+    }
     this.run = {
       runId: options.runId ?? newRunId(),
       traceId: options.traceId ?? null,
@@ -493,7 +519,64 @@ export class CasesService extends Service {
       cases_created: this.runStats.cases_created,
       case_ids: [...this.runStats.case_ids],
       windows_open: this.actorWindows.size,
+      windows_evicted: this.runStats.windows_evicted,
+      events_dropped: this.runStats.events_dropped,
     }
+  }
+
+  private clearFlushTimer(): void {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+  }
+
+  /**
+   * Wall-clock safety net for streaming ingestion with no further events: flush
+   * windows whose local arrival age exceeded window_ms so a short-lived single
+   * actor still produces its queued Case without waiting for EOF or a later
+   * event from the same actor.
+   */
+  private scheduleFlushTimer(): void {
+    if (this.flushTimer !== null) return
+    if (this.actorWindows.size === 0) return
+    const windowMs = this.signalsConfig().window_ms ?? DEFAULT_CASE_WINDOW_MS
+    let earliest = Number.POSITIVE_INFINITY
+    for (const state of this.actorWindows.values()) {
+      const deadline = state.windowStartWallMs + windowMs
+      if (deadline < earliest) earliest = deadline
+    }
+    if (!Number.isFinite(earliest)) return
+    const delay = Math.max(1, Math.ceil(earliest - Date.now()) + 1)
+    const timer = setTimeout(() => {
+      this.flushTimer = null
+      this.flushExpiredWindows()
+    }, delay)
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+      ;(timer as { unref?: () => void }).unref?.()
+    }
+    this.flushTimer = timer
+  }
+
+  private flushExpiredWindows(): void {
+    const windowMs = this.signalsConfig().window_ms ?? DEFAULT_CASE_WINDOW_MS
+    const now = Date.now()
+    const created: AntibodyCase[] = []
+    try {
+      for (const [key, state] of [...this.actorWindows.entries()]) {
+        if (now - state.windowStartWallMs >= windowMs) {
+          created.push(...this.flushWindow(key))
+        }
+      }
+    } catch (error) {
+      this.activeLastError = errorMessage(error)
+    }
+    if (created.length > 0) {
+      void this.emitCreated(created).catch((error) => {
+        this.activeLastError = errorMessage(error)
+      })
+    }
+    this.scheduleFlushTimer()
   }
 
   /** Public single-event entry point (same path as the `event/ingested` listener). */
@@ -531,13 +614,30 @@ export class CasesService extends Service {
     const key = `${event.process.pid}:${event.process.start_time_ticks}`
     const created: AntibodyCase[] = []
 
-    let state = this.actorWindows.get(key)
-    if (state && Number.isFinite(tsMs) && tsMs - state.windowStartMs > windowMs) {
-      created.push(...this.flushWindow(key))
-      state = undefined
+    // Event-time watermark sweep: flush every open actor window older than
+    // window_ms, regardless of which actor the new event belongs to.
+    if (Number.isFinite(tsMs) && tsMs > this.watermarkMs) this.watermarkMs = tsMs
+    if (Number.isFinite(this.watermarkMs) && this.actorWindows.size > 0) {
+      for (const [windowKey, state] of [...this.actorWindows.entries()]) {
+        if (this.watermarkMs - state.windowStartMs > windowMs) {
+          created.push(...this.flushWindow(windowKey))
+        }
+      }
     }
 
+    let state = this.actorWindows.get(key)
     if (!state) {
+      if (this.actorWindows.size >= MAX_ACTOR_WINDOWS) {
+        const oldestKey = this.actorWindows.keys().next().value
+        if (oldestKey !== undefined) {
+          const evicted = this.actorWindows.get(oldestKey)
+          if (evicted) {
+            this.runStats.windows_evicted += 1
+            this.runStats.events_dropped += evicted.eventCount
+          }
+          this.actorWindows.delete(oldestKey)
+        }
+      }
       state = {
         key,
         pid: event.process.pid,
@@ -546,6 +646,7 @@ export class CasesService extends Service {
         traceId: event.trace?.trace_id ?? this.run?.traceId ?? null,
         hostId: event.host,
         windowStartMs: Number.isFinite(tsMs) ? tsMs : 0,
+        windowStartWallMs: Date.now(),
         windowStartTs: event.ts,
         windowEndTs: event.ts,
         eventCount: 0,
@@ -558,11 +659,14 @@ export class CasesService extends Service {
     state.windowEndTs = event.ts
     if (event.kind === 'process.exec') state.subject = event.process
     if (state.events.length < MAX_WINDOW_EVENTS) state.events.push(event)
+    else this.runStats.events_dropped += 1
+    this.scheduleFlushTimer()
     return created
   }
 
   /** Flush every open actor window (replay EOF / explicit drain). */
   async flush(): Promise<AntibodyCase[]> {
+    this.clearFlushTimer()
     const created: AntibodyCase[] = []
     for (const key of [...this.actorWindows.keys()]) {
       created.push(...this.flushWindow(key))
@@ -575,6 +679,7 @@ export class CasesService extends Service {
   async endRun(): Promise<AntibodyCase[]> {
     const created = await this.flush()
     this.run = null
+    this.watermarkMs = Number.NEGATIVE_INFINITY
     return created
   }
 

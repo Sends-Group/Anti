@@ -48,6 +48,8 @@ export interface IngestSummary {
   source_health: SourceHealth[]
   cases_created: number
   case_ids: string[]
+  windows_evicted: number
+  events_dropped: number
 }
 
 /**
@@ -59,7 +61,12 @@ interface CasesHooks {
   beginRun?(options: { runId: string; traceId?: string | null; mode?: Mode }): void
   endRun?(): Promise<unknown> | unknown
   flush?(): Promise<unknown> | unknown
-  getRunStats?(): { cases_created: number; case_ids: string[] }
+  getRunStats?(): {
+    cases_created: number
+    case_ids: string[]
+    windows_evicted?: number
+    events_dropped?: number
+  }
 }
 
 function writerHeader(header: Partial<TraceHeader> | null): Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> | undefined {
@@ -212,7 +219,8 @@ export class SourcesService extends Service {
       }
     }
 
-    const caseStats = casesHooks?.getRunStats?.() ?? { cases_created: 0, case_ids: [] }
+    const caseStats =
+      casesHooks?.getRunStats?.() ?? { cases_created: 0, case_ids: [], windows_evicted: 0, events_dropped: 0 }
     return {
       run_id: runId,
       profile,
@@ -222,13 +230,15 @@ export class SourcesService extends Service {
       events_seen: seen,
       events_inserted: inserted,
       events_skipped: skipped,
-      events_lost: lost,
+      events_lost: lost + (caseStats.events_dropped ?? 0),
       recorded_to: writer ? writer.file : null,
       started_at: startedAt,
       ended_at: endedAt,
       source_health: source.health(),
       cases_created: caseStats.cases_created,
       case_ids: [...caseStats.case_ids],
+      windows_evicted: caseStats.windows_evicted ?? 0,
+      events_dropped: caseStats.events_dropped ?? 0,
     }
   }
 

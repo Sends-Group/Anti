@@ -20,6 +20,12 @@ export interface StoreDescription {
   ok: boolean
 }
 
+export interface EventCursorKey {
+  ts: string
+  seq: number | null
+  event_id: string
+}
+
 export interface EventQueryFilter {
   event_id?: string
   trace_id?: string
@@ -30,6 +36,8 @@ export interface EventQueryFilter {
   from?: string
   /** Inclusive upper bound on `ts` (RFC3339 UTC milliseconds). */
   to?: string
+  /** Keyset pagination cursor in the unified `(ts, seq, event_id)` total order. */
+  after?: EventCursorKey
   order?: 'asc' | 'desc'
   limit?: number
   offset?: number
@@ -248,5 +256,9 @@ export interface Store {
   listMemoryItems(active?: boolean, limit?: number): MemoryItemRow[]
 
   insertResponseAction(row: ResponseActionRow): void
+  updateResponseAction(
+    id: string,
+    fields: Partial<Pick<ResponseActionRow, 'action' | 'executor' | 'status' | 'target_pid' | 'detail'>>,
+  ): void
   listResponseActions(alertId?: string, limit?: number): ResponseActionRow[]
 }

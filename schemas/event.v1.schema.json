@@ -41,7 +41,8 @@
     },
     "collector": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 128
     },
     "kind": {
       "enum": [
@@ -63,8 +64,10 @@
     },
     "labels": {
       "type": "object",
+      "maxProperties": 64,
       "additionalProperties": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 1024
       }
     },
     "trace": {
@@ -103,7 +106,8 @@
         },
         "exe": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 4096
         },
         "exe_sha256": {
           "type": "string",
@@ -111,13 +115,16 @@
         },
         "argv": {
           "type": "array",
+          "maxItems": 256,
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           }
         },
         "cwd": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 4096
         },
         "start_time_ticks": {
           "type": "integer",
@@ -140,7 +147,8 @@
       "properties": {
         "path": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 4096
         },
         "op": {
           "enum": [
@@ -155,8 +163,10 @@
         },
         "flags": {
           "type": "array",
+          "maxItems": 64,
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 64
           }
         },
         "file_sha256": {

@@ -5,6 +5,7 @@ import {
   AntibodyError,
   MEMORY_TYPES,
   isProfileName,
+  redactText,
   statusSchema,
   type ControlRequest,
   type PolicySnapshot,
@@ -105,6 +106,7 @@ export class ControlService extends Service {
   private disposed = false
   private healthChain: Promise<void> = Promise.resolve()
   private shutdownHandler: (() => void) | undefined
+  private lastRuntimeError: string | null = null
 
   constructor(ctx: Context) {
     super(ctx, 'control')
@@ -138,6 +140,18 @@ export class ControlService extends Service {
         }
       }
     }, 'control-runtime')
+  }
+
+  /** Record a resident-runtime failure (e.g. live ingest loop rejection) visibly in status/doctor. */
+  noteRuntimeError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    const clean = redactText(message).slice(0, 500)
+    this.lastRuntimeError = clean.length > 0 ? clean : 'unknown runtime error'
+    this.scheduleHealthWrite()
+  }
+
+  getLastRuntimeError(): string | null {
+    return this.lastRuntimeError
   }
 
   getState(): AgentState {
@@ -539,6 +553,7 @@ export class ControlService extends Service {
         const result = await this.ctx.memory.recordFeedback({
           alertId,
           verdict,
+          source: 'human',
           ...(note !== undefined ? { note } : {}),
           ...(actor !== undefined ? { actor } : {}),
         })
@@ -572,6 +587,7 @@ export class ControlService extends Service {
         const actor = strArg(args, 'actor')
         const result = this.ctx.memory.revokeMemory({
           id: memoryId,
+          source: 'human',
           ...(actor !== undefined ? { actor } : {}),
         })
         return { data: { ...result, data_dir: this.dataDir } }

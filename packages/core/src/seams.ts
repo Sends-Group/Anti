@@ -144,6 +144,8 @@ export interface ToolResult {
   truncated?: boolean
   /** Version of the fixed tool definition that produced this result (N5). */
   tool_version?: string
+  /** Explicitly exposes a failed audit write (the tool outcome is still returned). */
+  audit_error?: string
 }
 
 export interface ResponseRequest {

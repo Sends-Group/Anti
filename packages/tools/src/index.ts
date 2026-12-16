@@ -1,4 +1,4 @@
-export { ToolsService } from './service.js'
+export { ToolsService, markStableToolDefinition } from './service.js'
 export type { ToolsServiceOptions, ToolCallStatus } from './service.js'
 export { ToolsService as default } from './service.js'
 export {
@@ -6,6 +6,12 @@ export {
   BUILTIN_TOOL_NAMES,
 } from './definitions.js'
 export { validateJsonSchema, matchesJsonSchema } from './schema.js'
+export {
+  matchesGlob,
+  validateGlobPattern,
+  checkGlobComplexity,
+  globCacheSize,
+} from '@antibody/cases'
 export type { SchemaValidationError } from './schema.js'
 export {
   redactToolString,

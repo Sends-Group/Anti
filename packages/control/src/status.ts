@@ -126,6 +126,13 @@ export async function collectStatusReport(ctx: Context, agent: AgentIdentity): P
   const memoryStatus = ctx.memory.status()
   const policyStatus = ctx.policy.status()
   const triageStatus = ctx.triage.status()
+  const caseRunStats = (() => {
+    try {
+      return ctx.cases.getRunStats()
+    } catch {
+      return { windows_evicted: 0, events_dropped: 0 }
+    }
+  })()
 
   const activeBaselineRow = (() => {
     try {
@@ -136,10 +143,14 @@ export async function collectStatusReport(ctx: Context, agent: AgentIdentity): P
   })()
   const baselineGeneration = activeBaselineRow?.active ? activeBaselineRow.version : baselineStatus.generation
 
+  const runtimeError =
+    (ctx as unknown as { control?: { getLastRuntimeError?: () => string | null } }).control?.getLastRuntimeError?.() ??
+    null
   const degradedReasons: string[] = []
   const pushReason = (reason: string) => {
     if (reason.length > 0 && !degradedReasons.includes(reason)) degradedReasons.push(reason)
   }
+  if (runtimeError !== null) pushReason(`runtime:${runtimeError}`)
   for (const source of sources) {
     if (source.state === 'degraded' || source.state === 'unavailable') {
       pushReason(`source:${source.name}:${source.state}${source.reason ? `:${source.reason}` : ''}`)
@@ -222,10 +233,13 @@ export async function collectStatusReport(ctx: Context, agent: AgentIdentity): P
     pipeline: {
       ingest_queue_depth: 0,
       triage_queue_depth: triageStatus.queued,
-      events_dropped: sources.reduce((sum, source) => sum + source.events_lost, 0),
-      cases_dropped: 0,
+      events_dropped:
+        sources.reduce((sum, source) => sum + source.events_lost, 0) +
+        (caseRunStats.events_dropped ?? 0),
+      cases_dropped: caseRunStats.windows_evicted ?? 0,
       case_build_latency_p95_ms: 0,
     },
+    runtime: { last_error: runtimeError },
   }
 
   const finalReport = await ctx.waterfall('status/collect', report, () => report)
@@ -480,6 +494,7 @@ export function offlineStatusReport(options: { dataDir?: string; profile?: strin
       cases_dropped: 0,
       case_build_latency_p95_ms: 0,
     },
+    runtime: { last_error: null },
   }
   // Ensure the offline report is always a valid status.v1 document.
   const checked = statusSchema.safeParse(report)

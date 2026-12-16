@@ -331,7 +331,7 @@ export class PolicyService extends Service {
 
   private commit(
     next: PolicySnapshot,
-    options: { configReload: boolean },
+    options: { configReload: boolean; auditKind?: string },
   ): PolicyUpdateResult {
     const current = this.snapshot
     if (!current) {
@@ -362,6 +362,15 @@ export class PolicyService extends Service {
       throw asAntibodyError(error)
     }
     const toolsVersion = this.resolveToolsVersion()
+    if (options.auditKind !== undefined) {
+      this.recordConfigEvent({
+        kind: options.auditKind,
+        version: next.prompt_version,
+        hash: sha256Hex(canonicalJson(next)),
+        status: 'ok',
+        error: null,
+      })
+    }
     this.emitUpdated()
     return {
       policy: next,
@@ -369,6 +378,17 @@ export class PolicyService extends Service {
       config_generation: this.configGeneration,
       prompt_version: next.prompt_version,
       tools_version: toolsVersion,
+    }
+  }
+
+  /** Prompt-template existence + fixture-sample leakage validation shared by reload/setPolicy. */
+  private validatePromptAndLeakage(next: PolicySnapshot, extraText?: string): void {
+    const dataDir = typeof next.data_dir === 'string' ? next.data_dir : undefined
+    const prompt = loadPromptForReload(next.prompt_version, dataDir)
+    const samples = collectForbiddenSamples(dataDir)
+    assertNoConfigSampleLeakage(prompt.text, samples, `prompt:${next.prompt_version}`)
+    if (extraText !== undefined) {
+      assertNoConfigSampleLeakage(extraText, samples, 'policy.set')
     }
   }
 
@@ -393,7 +413,7 @@ export class PolicyService extends Service {
     } catch (error) {
       throw this.reject(error, { kind: 'mode.set' })
     }
-    return this.commit(next, { configReload: false })
+    return this.commit(next, { configReload: false, auditKind: 'mode.set' })
   }
 
   setResponseMode(responseMode: string, options: ResponseModeOptions = {}): PolicyUpdateResult {
@@ -436,7 +456,7 @@ export class PolicyService extends Service {
     } catch (error) {
       throw this.reject(error, { kind: 'response-mode.set' })
     }
-    return this.commit(next, { configReload: false })
+    return this.commit(next, { configReload: false, auditKind: 'response-mode.set' })
   }
 
   setPolicy(patch: unknown, options: PolicySetOptions = {}): PolicyUpdateResult {
@@ -468,10 +488,12 @@ export class PolicyService extends Service {
     let next: PolicySnapshot
     try {
       next = this.validateCandidate(raw, current)
+      // Same prompt existence + fixture-sample leakage checks as config reload.
+      this.validatePromptAndLeakage(next, canonicalJson(next))
     } catch (error) {
       throw this.reject(error, { kind: 'policy.set' })
     }
-    return this.commit(next, { configReload: false })
+    return this.commit(next, { configReload: false, auditKind: 'policy.set' })
   }
 
   // -------------------------------------------------------------------------

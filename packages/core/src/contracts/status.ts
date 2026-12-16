@@ -97,5 +97,10 @@ export const statusSchema = z.object({
     cases_dropped: counter(),
     case_build_latency_p95_ms: z.number().min(0),
   }),
+  runtime: z
+    .object({
+      last_error: z.string().nullable(),
+    })
+    .optional(),
 })
 export type StatusReport = z.infer<typeof statusSchema>

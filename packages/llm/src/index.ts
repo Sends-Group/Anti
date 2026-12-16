@@ -11,6 +11,7 @@ export {
 export { LlmService as default } from './service.js'
 export {
   OpenAiCompatibleAdapter,
+  MAX_RESPONSE_BODY_BYTES,
   type OpenAiCompatibleConfig,
 } from './openai.js'
 export {

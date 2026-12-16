@@ -227,6 +227,13 @@ export class StoreService extends Service implements Store {
     this.db.insertResponseAction(row)
   }
 
+  updateResponseAction(
+    id: string,
+    fields: Partial<Pick<ResponseActionRow, 'action' | 'executor' | 'status' | 'target_pid' | 'detail'>>,
+  ): void {
+    this.db.updateResponseAction(id, fields)
+  }
+
   listResponseActions(alertId?: string, limit?: number): ResponseActionRow[] {
     return this.db.listResponseActions(alertId, limit)
   }

@@ -21,6 +21,7 @@ import {
   memoryIdFor,
   parseSchemaId,
   redactArgv,
+  redactMetadata,
   redactString,
   redactText,
   scanPromptLeakage,
@@ -165,6 +166,48 @@ describe('redaction', () => {
 
     const text = 'request failed TOKEN=abc123 while PASSWORD=xyz and NORMAL=keep'
     expect(redactText(text)).toBe('request failed TOKEN=*** while PASSWORD=*** and NORMAL=keep')
+  })
+
+  it('redacts query params, headers, --url query strings and arbitrary-prefix KEY=VALUE pairs (H-1)', () => {
+    const table: Array<[string, string]> = [
+      ['https://host/?api_key=SECRET', 'https://host/?api_key=***'],
+      ['https://host/a?x=1&token=SECRET#frag', 'https://host/a?x=1&token=***#frag'],
+      ['foo&token=SECRET', 'foo&token=***'],
+      ['Authorization: Bearer SECRET', 'Authorization: ***'],
+      ['Authorization: Basic dXNlcjpwYXNz', 'Authorization: ***'],
+      ['curl -H "Authorization: Bearer SECRET" --url=https://host/?api_key=SECRET', 'curl -H "Authorization: ***" --url=https://host/?api_key=***'],
+      ['--url=https://host/?api_key=SECRET', '--url=https://host/?api_key=***'],
+      ['request --password hunter2', 'request --password ***'],
+      ['payload=1&session_id=SECRET', 'payload=1&session_id=***'],
+      ['{"api_key":["SECRET"],"note":"keep"}', '{"api_key":"***","note":"keep"}'],
+      ['x=foo;DB_PASSWORD=SECRET', 'x=foo;DB_PASSWORD=***'],
+    ]
+    for (const [input, expected] of table) {
+      const out = redactText(input)
+      expect(out, input).toBe(expected)
+      expect(out, input).not.toMatch(/SECRET|hunter2|dXNlcjpwYXNz/)
+    }
+
+    expect(
+      redactArgv([
+        'curl',
+        '-H',
+        'Authorization: Bearer SECRET',
+        '--url=https://host/?api_key=SECRET',
+      ]),
+    ).toEqual(['curl', '-H', 'Authorization: ***', '--url=https://host/?api_key=***'])
+
+    expect(
+      redactMetadata({
+        argv: ['tool', 'Authorization: Bearer SECRET', '--url=https://h/?token=SECRET'],
+        endpoint: 'https://h/?api_key=SECRET',
+        password: 'raw-secret',
+      }),
+    ).toEqual({
+      argv: ['tool', 'Authorization: ***', '--url=https://h/?token=***'],
+      endpoint: 'https://h/?api_key=***',
+      password: '***',
+    })
   })
 })
 

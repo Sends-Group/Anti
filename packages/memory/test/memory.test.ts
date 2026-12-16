@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Fiber } from 'cordis'
 import {
@@ -19,7 +24,7 @@ import { loadTraceFile } from '@antibody/source'
 import { CasesService } from '@antibody/cases'
 import { LlmService } from '@antibody/llm'
 import { PolicyService } from '@antibody/policy'
-import { StoreService } from '@antibody/store'
+import { StoreService, openStore } from '@antibody/store'
 import { ToolsService } from '@antibody/tools'
 import {
   MemoryService,
@@ -190,6 +195,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const first = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'false_positive',
+        source: 'human',
         note: 'known admin task',
       })
       expect(first).toMatchObject({
@@ -260,6 +266,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const repeat = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'false_positive',
+        source: 'human',
       })
       expect(repeat).toMatchObject({
         idempotent: true,
@@ -375,6 +382,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const result = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'confirmed',
+        source: 'human',
         note: 'verified malicious activity',
       })
       expect(result).toMatchObject({
@@ -408,7 +416,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       ])
       expect(events.feedbackRecorded).toHaveLength(1)
 
-      const repeat = await handle.ctx.memory.recordFeedback({ alertId: ALERT_ID, verdict: 'confirmed' })
+      const repeat = await handle.ctx.memory.recordFeedback({ alertId: ALERT_ID, verdict: 'confirmed', source: 'human' })
       expect(repeat).toMatchObject({ idempotent: true, generation: 1 })
       expect(repeat.memories.map((item) => item.id)).toEqual([precedent.id])
       expect(handle.ctx.store.listFeedback(ALERT_ID)).toHaveLength(1)
@@ -442,6 +450,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const feedback = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'false_positive',
+        source: 'human',
       })
       const suppression = feedback.suppression!
       expect(suppression.scope.signals).toEqual([
@@ -488,7 +497,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       expect(hints[0]!.summary.length).toBeGreaterThan(10)
 
       const events = memoryEvents(handle)
-      const revoked = handle.ctx.memory.revokeMemory({ id: suppression.id })
+      const revoked = handle.ctx.memory.revokeMemory({ id: suppression.id, source: 'human' })
       expect(revoked).toMatchObject({
         idempotent: false,
         already_revoked: false,
@@ -506,7 +515,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
         { generation: 2, memory_id: suppression.id, type: 'suppression', active: false },
       ])
 
-      const revokeAgain = handle.ctx.memory.revokeMemory({ id: suppression.id })
+      const revokeAgain = handle.ctx.memory.revokeMemory({ id: suppression.id, source: 'human' })
       expect(revokeAgain).toMatchObject({
         idempotent: true,
         already_revoked: true,
@@ -536,6 +545,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const confirmed = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'confirmed',
+        source: 'human',
       })
       const precedent = confirmed.precedent!
       expect(confirmed.suppression).toBeNull()
@@ -662,6 +672,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
       const feedback = await handle.ctx.memory.recordFeedback({
         alertId: ALERT_ID,
         verdict: 'false_positive',
+        source: 'human',
       })
       expect(feedback.generation).toBe(2)
       expect(feedback.previous_generation).toBe(1)
@@ -819,6 +830,7 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
         const result = await handle.ctx.memory.recordFeedback({
           alertId: ALERT_ID,
           verdict: 'false_positive',
+          source: 'human',
         })
         for (const item of handle.ctx.memory.list().items) assertMemoryItem(item)
         expect(result.suppression?.id).toMatch(/^mem_[a-f0-9]{16}$/)
@@ -828,5 +840,150 @@ describe('N8 memory: suppression, precedent, feedback transaction and anti-poiso
         await handle.dispose()
       }
     })
+  })
+})
+
+describe('N14 memory hardening (M-9/H-2)', () => {
+  it('H-2: search_memory rejects pathological pathGlob with E_TOOL_DENIED', async () => {
+    const dir = tempDir()
+    const handle = await bootReplay(dir.path)
+    try {
+      await prepareAlert(handle)
+      const caseRecord = handle.ctx.store.getCase(ATTACK_CASE_ID)!.packet as AntibodyCase
+      const pathological = '**/'.repeat(100) + 'x'
+      const started = Date.now()
+      const result = await handle.ctx.tools.execute(
+        {
+          id: 'call_bad_glob',
+          name: 'search_memory',
+          arguments: JSON.stringify({ pathGlob: pathological }),
+          case_id: ATTACK_CASE_ID,
+        },
+        { case: caseRecord },
+      )
+      expect(Date.now() - started).toBeLessThan(100)
+      expect(result.ok).toBe(false)
+      expect(result.error_code).toBe('E_TOOL_DENIED')
+      const direct = await expectAntibodyError(() =>
+        handle.ctx.memory.searchMemory({ pathGlob: pathological }),
+      )
+      expect(direct.code).toBe('E_TOOL_DENIED')
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('requires an explicit human source for create/revoke (undefined and model are rejected)', async () => {
+    const dir = tempDir()
+    const handle = await bootReplay(dir.path)
+    try {
+      const missingCreate = await expectAntibodyError(() =>
+        handle.ctx.memory.createMemory({
+          type: 'lesson',
+          scope: { exe: '/tmp/x' },
+          content: { summary: 'missing source' },
+        }),
+      )
+      expect(missingCreate.code).toBe('E_FEEDBACK_INVALID')
+      const missingFeedbackSource = await expectAntibodyError(() =>
+        handle.ctx.memory.recordFeedback({ alertId: ALERT_ID, verdict: 'false_positive' }),
+      )
+      expect(missingFeedbackSource.code).toBe('E_FEEDBACK_INVALID')
+      const directCreate = await expectAntibodyError(() =>
+        createMemoryItem(handle.ctx.store, {
+          type: 'lesson',
+          scope: { exe: '/tmp/x' },
+          content: { summary: 'direct missing source' },
+        }),
+      )
+      expect(directCreate.code).toBe('E_FEEDBACK_INVALID')
+
+      const created = handle.ctx.memory.createMemory({
+        type: 'lesson',
+        scope: { exe: '/tmp/x' },
+        content: { summary: 'explicit human source lesson' },
+        source: 'human',
+      })
+      const missingRevoke = await expectAntibodyError(() =>
+        handle.ctx.memory.revokeMemory({ id: created.memory.id }),
+      )
+      expect(missingRevoke.code).toBe('E_FEEDBACK_INVALID')
+      const revoked = handle.ctx.memory.revokeMemory({
+        id: created.memory.id,
+        source: 'human',
+      })
+      expect(revoked.idempotent).toBe(false)
+      expect(revoked.memory.active).toBe(false)
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('keeps generations unique across two concurrent SQLite connections/processes', async () => {
+    const dir = tempDir()
+    const root = fileURLToPath(new URL('../../../', import.meta.url))
+    const storeUrl = pathToFileURL(join(root, 'packages/store/dist/index.js')).href
+    const memoryUrl = pathToFileURL(join(root, 'packages/memory/dist/index.js')).href
+    const barrier = join(dir.path, 'go')
+    const script = `
+import fs from 'node:fs';
+import { openStore } from ${JSON.stringify(storeUrl)};
+import { createMemoryItem } from ${JSON.stringify(memoryUrl)};
+const dataDir = process.env.AB_DATA_DIR;
+const worker = process.env.AB_WORKER;
+const barrier = process.env.AB_BARRIER;
+const store = openStore({ dataDir });
+fs.writeFileSync(process.env.AB_READY, 'ready');
+while (!fs.existsSync(barrier)) await new Promise((resolve) => setTimeout(resolve, 2));
+for (let i = 0; i < 12; i++) {
+  createMemoryItem(store, {
+    type: 'lesson',
+    scope: { exe: '/tmp/x' },
+    content: { summary: worker + '-' + i + '-lesson' },
+    source: 'human',
+    actor: 'human:test',
+    now: new Date().toISOString(),
+  });
+}
+store.close();
+`
+    const execFileAsync = promisify(execFile)
+    const ready1 = join(dir.path, 'ready-1')
+    const ready2 = join(dir.path, 'ready-2')
+    const spawnWorker = (worker: string, ready: string) =>
+      execFileAsync(process.execPath, ['--input-type=module', '-e', script], {
+        env: {
+          ...process.env,
+          AB_DATA_DIR: dir.path,
+          AB_WORKER: worker,
+          AB_BARRIER: barrier,
+          AB_READY: ready,
+        },
+      })
+    const waitFile = async (file: string): Promise<void> => {
+      const deadline = Date.now() + 5000
+      while (!existsSync(file) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      expect(existsSync(file)).toBe(true)
+    }
+    const first = spawnWorker('w1', ready1)
+    await waitFile(ready1)
+    const second = spawnWorker('w2', ready2)
+    await waitFile(ready2)
+    writeFileSync(barrier, 'go')
+    const [r1, r2] = await Promise.all([first, second])
+    expect(r1.stderr).toBe('')
+    expect(r2.stderr).toBe('')
+
+    const store = openStore({ dataDir: dir.path, readOnly: true })
+    try {
+      const rows = store.listMemoryItems(undefined, 1000)
+      expect(rows).toHaveLength(24)
+      const generations = rows.map((row) => row.generation).sort((a, b) => a - b)
+      expect(generations).toEqual(Array.from({ length: 24 }, (_, i) => i + 1))
+    } finally {
+      store.close()
+    }
   })
 })
