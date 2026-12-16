@@ -9,9 +9,10 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
 
 - Architecture SSOT: workspace doc *Antibody V1 架构设计：AI 驱动、Cordis 插件化与 MVP 契约* (v2, rev 3)
 - Requirements SSOT: workspace doc *Antibody V1 需求分析* (v2, rev 2)
-- This repository is at **N3 (SEND-18)**: on top of the N1 skeleton (SEND-15), N2 store/event
-  pipeline (SEND-16) and N4 LLM seam (SEND-17), it ships deterministic baselines, the four
-  attention signals, event-time Case windows with a durable `queued` queue, and their CLI.
+- This repository is at **N5 (SEND-19)**: on top of the N1 skeleton (SEND-15), N2 store/event
+  pipeline (SEND-16), N3 baselines/signals/Cases (SEND-18) and N4 LLM seam (SEND-17), it ships
+  the fixed read-only tool registry, model-facing schemas, `tools_version` fingerprint,
+  pre-execute/execute/post-execute waterfall pipeline and call audit.
 
 ## What N1 ships
 
@@ -72,6 +73,45 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   window split/EOF flush, redaction, no LLM audit rows) and
   `packages/cli/test/baseline-cli.test.ts` (A1/A2 flows through the CLI).
 
+## What N5 ships (SEND-19)
+
+- **Fixed read-only tool registry (`ctx.tools`, `@antibody/tools`)**: registers the six built-in
+  tools `get_case`, `query_events`, `get_process_tree`, `get_file_metadata`,
+  `get_network_summary`, `get_baseline` (`search_memory` stays reserved for N8 registration);
+  registration is restricted to the frozen 7-name allowlist — any other tool name fails with
+  `E_CONFIG_INVALID` (and policy config validation rejects unknown tools the same way).
+  Registrations are reversible Cordis effects/disposers with no residue on unload.
+- **Model-facing JSON Schemas & consistent runtime validation**: each tool's parameters schema
+  is the exact schema used by the pre-execute validator (type/enum/pattern/range/required/
+  additionalProperties/anyOf), so model schemas and runtime checks cannot drift.
+  `ctx.tools.modelSchemas()` returns only policy-enabled, registered, read-only tools.
+- **`tools_version` fingerprint**: deterministic `tools-<hex16(sha256(canonical(schema set)))>`
+  over the enabled/registered model-facing schemas; propagated to `ctx.llm.status().tools_version`
+  and recorded on every tool call audit row. Enabling/disabling a tool or changing a definition
+  changes the version visibly.
+- **Waterfall pipeline**: `tools/pre-execute` (allowlist → read-only → policy enable →
+  argument schema → Case scope binding) → `tools/execute` (bounded timeout, around hooks) →
+  tool handler → `tools/post-execute` (recursive redaction, forbidden content-key stripping,
+  size-bounding, result validation). Denials return `ToolResult` with
+  `error_code=E_TOOL_DENIED`; timeouts return `E_TOOL_TIMEOUT`; results larger than the
+  configured cap (default 16 KiB) are replaced by a valid truncated JSON envelope.
+- **Bounded read-only tools**: all queries are bound to the Case window (with a capped
+  scope extension, default 5 min), return metadata only, and never read or return file
+  contents. `query_events` supports kind/pid/path glob/remote filters, limit default 100 /
+  max 500, opaque cursor pagination and scan caps; `get_process_tree` bounds depth ≤ 8;
+  `get_file_metadata` aggregates operations/sizes/pids/exes for path/glob/pid;
+  `get_network_summary` compares endpoints with active baseline destinations;
+  `get_baseline` filters baseline collections by exe/pid and deviations by signal;
+  `get_case` returns the current Case packet plus baseline count summary.
+- **Call audit in `llm_steps`**: every call (ok / truncated / denied / timeout / error) writes
+  `kind=tool_call` with `case_id`, `analysis_id`, `run_id`, `step`, `prompt_version`,
+  `tools_version`, `tool_name`, `tool_version`, redacted `tool_args_digest`, `tool_status`,
+  `error_code`, `latency_ms` and `usage_json` (`result_bytes`, `truncated`, `redacted`).
+- **Tests**: `packages/tools/test/tools.test.ts` (fixture tool calls for filtering/windows/
+  limits/redaction/no file contents; unknown/disabled/unregistered/non-read-only/out-of-scope
+  `E_TOOL_DENIED`; timeout and large-result truncation audits; schema consistency;
+  `tools_version` visibility; waterfall hooks; disposer/effect cleanup).
+
 ## What N2 ships (SEND-16)
 
 - **`ctx.store` + SQLite (`@antibody/store`)**: `node:sqlite` driver (no new native dependency),
@@ -93,7 +133,7 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   `antibody events show <event_id>`, and `antibody doctor [--profile <p>] [--strict]` (exits 2
   when degraded). Replay is **ingest-only** in N2; triage/response wiring lands in N6–N9.
 
-Not yet implemented (owned by N5–N10): fixed tool pipeline, triage loop, alert/response
+Not yet implemented (owned by N6–N10): triage agent loop, alert/response
 executors, feedback/memory, UDS daemon, Linux collector sidecar.
 
 ## Layout

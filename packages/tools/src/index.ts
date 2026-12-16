@@ -1,32 +1,41 @@
-import { Service, type Context } from 'cordis'
-import { FIXED_TOOL_ALLOWLIST } from '@antibody/core'
-
-declare module 'cordis' {
-  interface Context {
-    tools: ToolsService
-  }
-}
-
-/**
- * `ctx.tools` service skeleton (architecture §3.2 / §5.2). Tool registration,
- * model-facing schemas, `tools_version` fingerprinting and the
- * pre-execute/execute/post-execute waterfall pipeline land in N5. The fixed
- * allowlist itself is frozen in `@antibody/core`.
- */
-export class ToolsService extends Service {
-  static inject = ['store', 'cases']
-
-  constructor(ctx: Context) {
-    super(ctx, 'tools')
-  }
-
-  allowlist(): readonly string[] {
-    return FIXED_TOOL_ALLOWLIST
-  }
-
-  registered(): string[] {
-    return []
-  }
-}
-
-export default ToolsService
+export { ToolsService } from './service.js'
+export type { ToolsServiceOptions, ToolCallStatus } from './service.js'
+export { ToolsService as default } from './service.js'
+export {
+  BUILTIN_TOOL_DEFINITIONS,
+  BUILTIN_TOOL_NAMES,
+} from './definitions.js'
+export { validateJsonSchema, matchesJsonSchema } from './schema.js'
+export type { SchemaValidationError } from './schema.js'
+export {
+  redactToolString,
+  sanitizeToolValue,
+  redactArgsForDigest,
+  FORBIDDEN_RESULT_KEYS,
+} from './redaction.js'
+export type { SanitizeResult } from './redaction.js'
+export {
+  DEFAULT_SCOPE_EXTENSION_MS,
+  MAX_SCOPE_EXTENSION_MS,
+  DEFAULT_TOOL_TIMEOUT_MS,
+  MAX_TOOL_TIMEOUT_MS,
+  DEFAULT_MAX_RESULT_BYTES,
+  MIN_MAX_RESULT_BYTES,
+  MAX_MAX_RESULT_BYTES,
+  SCAN_MAX_EVENTS,
+  QUERY_DEFAULT_LIMIT,
+  QUERY_MAX_LIMIT,
+  FILE_DEFAULT_LIMIT,
+  FILE_MAX_LIMIT,
+  PROCESS_TREE_MAX_DEPTH,
+  PROCESS_TREE_DEFAULT_DEPTH,
+} from './scope.js'
+export type {
+  JsonSchema,
+  ToolDefinition,
+  ToolDescriptor,
+  ToolExecuteOptions,
+  ToolRuntimeContext,
+  ToolScopeWindow,
+  PreparedToolCall,
+} from './types.js'

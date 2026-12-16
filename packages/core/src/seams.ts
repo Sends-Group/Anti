@@ -140,6 +140,10 @@ export interface ToolResult {
   duration_ms?: number
   bytes?: number
   redacted?: boolean
+  /** True when the result content was bounded/truncated to the configured size limit. */
+  truncated?: boolean
+  /** Version of the fixed tool definition that produced this result (N5). */
+  tool_version?: string
 }
 
 export interface ResponseRequest {
