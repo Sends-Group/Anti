@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AntibodyError,
@@ -1285,6 +1286,221 @@ describe('N14 hardening: prompt boundaries, candidate/tool limits, verification 
       const drained = await handle.ctx.triage.drain()
       expect(drained).toMatchObject({ processed: 1, ai: 1 })
       expect(drained.verdicts[0]!.verdict).toBe('malicious')
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('B-1: live events without trace stay bound to the --record trace for tools and AI triage', async () => {
+    const dir = tempDir()
+    const handle = await bootReplay(dir.path, { signals: { window_ms: 100 } })
+    try {
+      await learnClean(handle)
+      const tracePath = join(dir.path, 'live-recorded.trace.ndjson')
+      const eventIds = [
+        '01ARZ3NDEKTSV4RRFFQ69G5FB1',
+        '01ARZ3NDEKTSV4RRFFQ69G5FB2',
+        '01ARZ3NDEKTSV4RRFFQ69G5FB3',
+      ]
+      const proc = {
+        pid: 7200,
+        ppid: 1,
+        uid: 1000,
+        exe: '/tmp/.cache/updater',
+        exe_sha256: 'c'.repeat(64),
+        argv: ['/tmp/.cache/updater', '--silent'],
+        cwd: '/tmp/.cache',
+        start_time_ticks: 7200,
+      }
+      const base = {
+        schema: 'antibody.event.v1' as const,
+        source: 'live' as const,
+        host: 'host-live-01',
+        collector: 'collector-linux',
+      }
+      const liveEvents = [
+        {
+          ...base,
+          event_id: eventIds[0]!,
+          ts: '2026-12-16T05:00:00.000Z',
+          kind: 'process.exec' as const,
+          process: proc,
+        },
+        {
+          ...base,
+          event_id: eventIds[1]!,
+          ts: '2026-12-16T05:00:00.010Z',
+          kind: 'file.access' as const,
+          process: proc,
+          file: { path: '/home/alice/.ssh/id_rsa', op: 'read' as const, flags: ['O_RDONLY'], size: 1024 },
+        },
+        {
+          ...base,
+          event_id: eventIds[2]!,
+          ts: '2026-12-16T05:00:00.020Z',
+          kind: 'net.connect' as const,
+          process: proc,
+          net: {
+            proto: 'tcp' as const,
+            local: { ip: '10.0.0.10', port: 52144 },
+            remote: { ip: '198.51.100.23', port: 443 },
+            direction: 'outbound' as const,
+          },
+        },
+      ]
+      class LiveNoTraceSource implements EventSource {
+        readonly name = 'live'
+        private emitted = false
+        private stopped = false
+        private readonly waiters: Array<() => void> = []
+        get traceId(): string | null {
+          return null
+        }
+        get header() {
+          return { source: 'live' as const, host: 'host-live-01', collector: 'collector-linux' }
+        }
+        get isStopped(): boolean {
+          return this.stopped
+        }
+        start(): void {}
+        async nextBatch(): Promise<{ events: any[]; lost: number; eof: boolean }> {
+          if (!this.emitted && !this.stopped) {
+            this.emitted = true
+            return { events: liveEvents, lost: 0, eof: false }
+          }
+          if (this.stopped) return { events: [], lost: 0, eof: true }
+          await new Promise<void>((resolve) => this.waiters.push(resolve))
+          return { events: [], lost: 0, eof: this.stopped }
+        }
+        health() {
+          return [
+            {
+              name: 'live',
+              state: 'available' as const,
+              reason: null,
+              events_total: this.emitted ? liveEvents.length : 0,
+              events_lost: 0,
+              last_event_at: null,
+            },
+          ]
+        }
+        capabilities() {
+          return { process: true, file: true, net: true, auth: false, persistence: false }
+        }
+        stop(): void {
+          this.stopped = true
+          for (const wake of this.waiters.splice(0)) wake()
+        }
+      }
+      const source = new LiveNoTraceSource()
+      const ingestPromise = handle.ctx.sources.ingestSource(source, {
+        profile: 'live',
+        mode: 'detect',
+        record: tracePath,
+        batchSize: 10,
+      })
+      const deadline = Date.now() + 1500
+      while (Date.now() < deadline && handle.ctx.store.listCases('queued').length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(source.isStopped).toBe(false)
+      const queued = handle.ctx.store.listCases('queued')
+      expect(queued).toHaveLength(1)
+      const caseId = queued[0]!.case_id
+      const caseRecord = queued[0]!.packet as AntibodyCase
+      const traceId = caseRecord.trace_id
+      expect(traceId).not.toBeNull()
+      // Stored events carry the recorded trace id so Case-scoped queries match.
+      const scopedEvents = handle.ctx.store.queryEvents({ trace_id: traceId!, order: 'asc' }).events
+      expect(scopedEvents.map((event) => event.event_id)).toEqual(eventIds)
+      expect(scopedEvents.every((event) => event.trace?.trace_id === traceId)).toBe(true)
+
+      source.stop()
+      const summary = await ingestPromise
+      expect(summary).toMatchObject({ trace_id: traceId, cases_created: 1, recorded_to: tracePath })
+      const recorded = loadTraceFile(tracePath)
+      expect(recorded.trace_id).toBe(traceId)
+      expect(recorded.header).toMatchObject({ source: 'live', host: 'host-live-01', collector: 'collector-linux' })
+      expect(recorded.events.map((event) => event.event_id)).toEqual(eventIds)
+      expect(recorded.events).toEqual(scopedEvents)
+
+      const callTool = (name: string, args: Record<string, unknown> = {}) =>
+        handle.ctx.tools.execute(
+          {
+            id: `call_${name}`,
+            name,
+            arguments: JSON.stringify(args),
+            case_id: caseId,
+            run_id: caseRecord.run_id,
+          },
+          { case: caseRecord, runId: caseRecord.run_id },
+        )
+      const getCase = await callTool('get_case')
+      expect(getCase.ok).toBe(true)
+      const queryEvents = await callTool('query_events')
+      expect(queryEvents.ok).toBe(true)
+      const queryPayload = JSON.parse(queryEvents.content)
+      expect(queryPayload.count).toBe(3)
+      expect(queryPayload.events.map((event: any) => event.event_id)).toEqual(eventIds)
+      const fileMeta = await callTool('get_file_metadata', { path_glob: '/home/*/.ssh/id_*' })
+      expect(fileMeta.ok).toBe(true)
+      const filePayload = JSON.parse(fileMeta.content)
+      expect(filePayload.total_files).toBe(1)
+      expect(filePayload.files[0]).toMatchObject({ path: '/home/alice/.ssh/id_rsa', ops: ['read'] })
+      const netSummary = await callTool('get_network_summary')
+      expect(netSummary.ok).toBe(true)
+      const netPayload = JSON.parse(netSummary.content)
+      expect(netPayload.totals.connections).toBe(1)
+      expect(netPayload.endpoints[0]).toMatchObject({ remote: '198.51.100.23:443', in_baseline: false })
+      const baseline = await callTool('get_baseline')
+      expect(baseline.ok).toBe(true)
+      const baselinePayload = JSON.parse(baseline.content)
+      expect(baselinePayload.baseline).not.toBeNull()
+      expect(baselinePayload.deviations.length).toBeGreaterThan(0)
+
+      const adapter = new ScriptedAdapter([
+        {
+          content: null,
+          toolCalls: [
+            { id: 'call_1', name: 'get_case', arguments: '{}' },
+            { id: 'call_2', name: 'query_events', arguments: '{}' },
+            { id: 'call_3', name: 'get_file_metadata', arguments: JSON.stringify({ path_glob: '/home/*/.ssh/id_*' }) },
+            { id: 'call_4', name: 'get_network_summary', arguments: '{}' },
+            { id: 'call_5', name: 'get_baseline', arguments: '{}' },
+          ],
+          finishReason: 'tool_calls',
+        },
+        {
+          content: JSON.stringify({
+            verdict: 'malicious',
+            severity: 'high',
+            confidence: 0.9,
+            reasoning: 'Live-record metadata shows writable exec, sensitive read and non-baseline egress.',
+            evidence_refs: eventIds.map((id) => ({ kind: 'event', id, why: 'live event in recorded trace' })),
+            recommended_action: 'notify',
+          }),
+          finishReason: 'stop',
+        },
+      ])
+      useCassetteScripted(handle, adapter)
+      const drained = await handle.ctx.triage.drain()
+      expect(drained).toMatchObject({ processed: 1, ai: 1, degraded_fallback: 0 })
+      const verdict = drained.verdicts[0]!
+      expect(verdict.analysis_origin).toBe('ai')
+      expect(verdict.verdict).toBe('malicious')
+      expect(verdict.evidence_refs.map((ref) => ref.id)).toEqual(eventIds)
+      expect(adapter.requests).toHaveLength(2)
+      const triageToolCalls = handle.ctx.store
+        .listLlmSteps(caseId, 200)
+        .filter((row) => row.kind === 'tool_call' && row.step === 1)
+      expect(triageToolCalls.map((row) => row.tool_name)).toEqual([
+        'get_case',
+        'query_events',
+        'get_file_metadata',
+        'get_network_summary',
+        'get_baseline',
+      ])
+      expect(triageToolCalls.every((row) => row.tool_status === 'ok')).toBe(true)
     } finally {
       await handle.dispose()
     }

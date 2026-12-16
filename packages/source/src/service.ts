@@ -182,17 +182,23 @@ export class SourcesService extends Service {
     const batchSize = options.batchSize ?? 256
 
     try {
+      // Live capture with `--record` has no source trace id: the TraceWriter
+      // assigns one (plus sequential `trace.seq`). Persist those same annotated
+      // events so stored events, the Case trace binding, tool scans, verdict
+      // evidence validation and the recorded trace share one trace context.
+      const recordWithoutSourceTrace = sourceTraceId === null && writer !== null
       for (;;) {
         const batch = await source.nextBatch(batchSize, 1000)
         lost += batch.lost
         if (batch.events.length > 0) {
           const normalized = batch.events.map((event) => normalizeEvent(event, options.normalizeOptions))
-          const result = store.insertEvents(normalized)
-          seen += normalized.length
+          const storedEvents = recordWithoutSourceTrace && writer ? writer.writeEvents(normalized) : normalized
+          const result = store.insertEvents(storedEvents)
+          seen += storedEvents.length
           inserted += result.inserted
           skipped += result.skipped
-          if (writer) writer.writeEvents(normalized)
-          for (const event of normalized) {
+          if (writer && !recordWithoutSourceTrace) writer.writeEvents(normalized)
+          for (const event of storedEvents) {
             await this.ctx.parallel('event/ingested', event)
           }
         }

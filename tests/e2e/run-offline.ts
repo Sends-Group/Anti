@@ -862,20 +862,39 @@ async function checkA6(rec: CheckRecorder): Promise<void> {
       writeCaseTrace('mismatch-exe.trace.ndjson', 'trace-e2e-mismatch-exe1', procExe, true, true),
       writeCaseTrace('mismatch-signals.trace.ndjson', 'trace-e2e-mismatch-sig1', procSignals, false, false),
     ]
-    const mismatchSteps = mismatches.map((entry) =>
-      validResponse({
-        verdict: 'benign',
-        severity: 'low',
-        confidence: 0.85,
-        reasoning: 'No credible attack chain; activity is not suppressed by memory.',
-        recommended_action: 'none',
-        evidence_refs: entry.eventIds.map((id) => ({ kind: 'event', id, why: 'case event' })),
-      }),
+    const mismatchStepsByTrace = new Map(
+      mismatches.map((entry) => [
+        entry.traceId,
+        validResponse({
+          verdict: 'benign',
+          severity: 'low',
+          confidence: 0.85,
+          reasoning: 'No credible attack chain; activity is not suppressed by memory.',
+          recommended_action: 'none',
+          evidence_refs: entry.eventIds.map((id) => ({ kind: 'event', id, why: 'case event' })),
+        }),
+      ]),
     )
-    const mismatchAdapter = useScripted(handle, mismatchSteps)
+    // Triage drains queued Cases in (created_at, case_id) ascending order, so
+    // scripted responses must be enqueued in that same order: each response
+    // cites events from the Case it is paired with under L-6 trace binding.
+    const mismatchAdapter = useScripted(handle, [])
+    const mismatchCases: Array<{ traceId: string; caseId: string; createdAt: string }> = []
     for (const entry of mismatches) {
       const ing = await ingestTrace(handle, entry.path, { mode: 'detect' })
       rec.assert(`mismatch trace ${entry.traceId} builds Case`, ing.cases_created === 1, JSON.stringify(ing))
+      const caseId = String(ing.case_ids?.[0] ?? '')
+      const createdAt = String(handle.ctx.store.getCase(caseId)?.created_at ?? '')
+      mismatchCases.push({ traceId: entry.traceId, caseId, createdAt })
+    }
+    mismatchCases.sort((a, b) => {
+      if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1
+      return a.caseId < b.caseId ? -1 : a.caseId > b.caseId ? 1 : 0
+    })
+    for (const entry of mismatchCases) {
+      const step = mismatchStepsByTrace.get(entry.traceId)
+      if (!step) throw new Error(`missing scripted mismatch response for ${entry.traceId}`)
+      mismatchAdapter.enqueue(structuredClone(step))
     }
     const mismatchSummary = await handle.ctx.triage.drain()
     rec.assert('non-matching exe/sha/signals Cases are not suppressed by stored memory', mismatchSummary.ai === 3 && mismatchSummary.memory_suppression === 0 && mismatchAdapter.requests.length === 3, JSON.stringify({ ai: mismatchSummary.ai, ms: mismatchSummary.memory_suppression, requests: mismatchAdapter.requests.length }))
