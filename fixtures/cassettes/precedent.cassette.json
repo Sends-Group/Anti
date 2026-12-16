@@ -1,0 +1,32 @@
+{
+  "schema": "antibody.cassette.v1",
+  "cassette_id": "precedent-v1",
+  "prompt_version": "triage-v1",
+  "tools_version": "tools-c8cd332b6b919177",
+  "model": "antibody-triage",
+  "created_at": "2026-12-16T05:12:01.000Z",
+  "entries": [
+    {
+      "schema": "antibody.llm_cassette_entry.v1",
+      "case_id": "case_6dd25e8c9c517fa6",
+      "step": 1,
+      "request_hash": "51ad6c58002f7dc4b61150e7cacf45a25f447be8c4e225526f0ed333c1a4d448",
+      "prompt_version": "triage-v1",
+      "tools_version": "tools-c8cd332b6b919177",
+      "model": "antibody-triage",
+      "response": {
+        "content": "{\"verdict\":\"malicious\",\"severity\":\"high\",\"confidence\":0.91,\"reasoning\":\"The subject process executes from a writable directory outside the baseline, reads a sensitive credential path and opens non-baseline egress, matching the human-confirmed similar precedent. Recommend termination through the policy-gated response layer.\",\"evidence_refs\":[{\"kind\":\"event\",\"id\":\"ev_c7f31596_00000001\",\"why\":\"process.exec shows the subject executable running from a writable directory\"},{\"kind\":\"event\",\"id\":\"ev_c7f31596_00000002\",\"why\":\"file.access shows a read of a sensitive credential path\"},{\"kind\":\"event\",\"id\":\"ev_c7f31596_00000003\",\"why\":\"net.connect shows outbound egress absent from the baseline\"},{\"kind\":\"memory\",\"id\":\"mem_5d3f0c8a1b2e4f60\",\"why\":\"human-confirmed precedent with the same sensitive path and remote endpoint\"}],\"recommended_action\":\"block_process\",\"recommended_action_rationale\":\"Subject process is the confirmed actor of the chain.\"}",
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 1050,
+          "completion_tokens": 190,
+          "total_tokens": 1240
+        },
+        "error": null
+      },
+      "latency_ms": 900,
+      "recorded_at": "2026-12-16T05:12:01.000Z"
+    }
+  ]
+}

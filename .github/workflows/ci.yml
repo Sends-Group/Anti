@@ -29,6 +29,22 @@ jobs:
         run: pnpm build
       - name: Offline contract, Cordis and CLI tests (vitest, zero network)
         run: pnpm test
+      - name: Offline acceptance A1-A10 (single command, zero network, no real API key)
+        env:
+          ANTIBODY_E2E_SKIP_BUILD: '1'
+        run: tests/e2e/run-offline --report "$RUNNER_TEMP/offline-report.json"
+      - name: Live reasoning runner (explicit SKIP without a model endpoint)
+        env:
+          ANTIBODY_E2E_SKIP_BUILD: '1'
+        run: tests/live/run-reasoning --report "$RUNNER_TEMP/live-report.json"
+      - name: Upload acceptance reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antibody-n11-reports
+          path: |
+            ${{ runner.temp }}/offline-report.json
+            ${{ runner.temp }}/live-report.json
       - name: CLI smoke test (--help, profile validate)
         run: |
           node packages/cli/dist/bin.js --help

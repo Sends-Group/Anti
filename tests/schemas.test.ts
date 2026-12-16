@@ -122,6 +122,7 @@ describe('schema files and ids', () => {
 
 const cleanTrace = readFixtureNdjson<Record<string, any>>('traces', 'clean.trace.ndjson')
 const attackTrace = readFixtureNdjson<Record<string, any>>('traces', 'attack.trace.ndjson')
+const similarTrace = readFixtureNdjson<Record<string, any>>('traces', 'similar-attack.trace.ndjson')
 const attackEvents = attackTrace.slice(1)
 const baseline = readFixtureJson<Record<string, any>>('baselines', 'clean.baseline.json')
 const caseFixture = readFixtureJson<Record<string, any>>('cases', 'attack.case.json')
@@ -134,12 +135,15 @@ const statusFixture = readFixtureJson<Record<string, any>>('status', 'replay.sta
 const memoryFixture = readFixtureJson<Record<string, any>>('memory', 'suppression.memory.json')
 const attackCassette = readFixtureJson<Record<string, any>>('cassettes', 'attack-chain.cassette.json')
 const fallbackCassette = readFixtureJson<Record<string, any>>('cassettes', 'fallback-error.cassette.json')
+const precedentCassette = readFixtureJson<Record<string, any>>('cassettes', 'precedent.cassette.json')
+const precedentMemory = readFixtureJson<Record<string, any>>('memory', 'precedent.memory.json')
 
 describe('fixtures validate against JSON Schema and zod', () => {
   it('traces: header + ordered events covering the three P0 kinds', () => {
     for (const [label, lines] of [
       ['clean', cleanTrace],
       ['attack', attackTrace],
+      ['similar', similarTrace],
     ] as const) {
       expectValid('trace', lines[0], traceHeaderSchema, `${label} trace header`)
       let previous = ''
@@ -169,10 +173,11 @@ describe('fixtures validate against JSON Schema and zod', () => {
     expect(aiAlert.alert_id).toMatch(/^al_[a-f0-9]{16}$/)
     expectValid('status', statusFixture, statusSchema, 'replay status')
     expectValid('memory', memoryFixture, memoryItemSchema, 'suppression memory')
+    expectValid('memory', precedentMemory, memoryItemSchema, 'precedent memory')
   })
 
   it('cassettes + cassette entries (including recorded error entry)', () => {
-    for (const cassette of [attackCassette, fallbackCassette]) {
+    for (const cassette of [attackCassette, fallbackCassette, precedentCassette]) {
       expectValid('cassette', cassette, cassetteSchema, `cassette ${cassette.cassette_id}`)
       expectValid('llm_cassette_entry', cassette.entries[0], llmCassetteEntrySchema, 'cassette entry schema')
     }
@@ -205,6 +210,7 @@ describe('fixtures validate against JSON Schema and zod', () => {
       'policy.live.json': 'live',
       'policy.replay.json': 'replay',
       'policy.test.json': 'test',
+      'policy.reasoning.json': 'replay',
     }
     for (const [file, profile] of Object.entries(expectedProfile)) {
       const raw = readFixtureJson<Record<string, any>>('configs', file)

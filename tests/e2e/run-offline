@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Antibody N11 offline acceptance runner (A1-A10).
+#
+# Single command, no external network and no real model API key:
+#   tests/e2e/run-offline [--only A1,A2] [--report <file>]
+#
+# Builds the workspace (incremental tsc) and then runs the acceptance harness
+# under the offline network guard preload, which is also inherited by every
+# child CLI process.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+if [[ "${ANTIBODY_E2E_SKIP_BUILD:-0}" != "1" ]]; then
+  if ! pnpm -s build >/dev/null 2>&1; then
+    echo "pnpm build failed; showing output:" >&2
+    pnpm build >&2
+    exit 1
+  fi
+fi
+
+exec node \
+  --import "file://${ROOT}/tests/e2e/lib/no-network.mjs" \
+  --import tsx \
+  tests/e2e/run-offline.ts "$@"

@@ -53,20 +53,26 @@ describe('prompt sample leakage preliminary scan', () => {
   })
 
   it('generic prompt templates contain no fixture sample strings', () => {
-    const promptFiles = readdirSync(promptsDir).filter((file) => file.endsWith('.md'))
-    expect(promptFiles.length).toBeGreaterThanOrEqual(1)
-    for (const file of promptFiles) {
-      const text = readFileSync(join(promptsDir, file), 'utf8')
-      const result = scanPromptLeakage(text, tokens)
-      expect(result.scanned).toBe(tokens.length)
-      expect(result.leaked, `${file} leaks fixture sample strings`).toEqual([])
-      expect(() => assertNoPromptLeakage(text, tokens, file)).not.toThrow()
+    const promptDirs = [promptsDir, join(root, 'fixtures', 'prompts')]
+    let scannedFiles = 0
+    for (const dir of promptDirs) {
+      const promptFiles = readdirSync(dir).filter((file) => file.endsWith('.md'))
+      expect(promptFiles.length, `${dir} prompt files`).toBeGreaterThanOrEqual(1)
+      for (const file of promptFiles) {
+        scannedFiles += 1
+        const text = readFileSync(join(dir, file), 'utf8')
+        const result = scanPromptLeakage(text, tokens)
+        expect(result.scanned).toBe(tokens.length)
+        expect(result.leaked, `${file} leaks fixture sample strings`).toEqual([])
+        expect(() => assertNoPromptLeakage(text, tokens, file)).not.toThrow()
+      }
     }
+    expect(scannedFiles).toBeGreaterThanOrEqual(2)
   })
 
   it('configuration templates contain no fixture sample strings', () => {
     const configFiles = readdirSync(configsDir).filter((file) => file.endsWith('.json'))
-    expect(configFiles.length).toBe(3)
+    expect(configFiles.length).toBe(4)
     for (const file of configFiles) {
       const text = readFileSync(join(configsDir, file), 'utf8')
       expect(scanPromptLeakage(text, tokens).leaked, `${file} leaks fixture sample strings`).toEqual([])
