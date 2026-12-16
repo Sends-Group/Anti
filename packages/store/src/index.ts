@@ -1,24 +1,33 @@
-import { Service, type Context } from 'cordis'
-
-declare module 'cordis' {
-  interface Context {
-    store: StoreService
-  }
-}
-
-/**
- * `ctx.store` seam (architecture §3.2). N1 ships a lifecycle-only skeleton; N2
- * replaces the implementation with the single-writer SQLite driver while keeping
- * this service key, config contract and Cordis dependency position.
- */
-export class StoreService extends Service {
-  constructor(ctx: Context) {
-    super(ctx, 'store')
-  }
-
-  describe(): { driver: string; ready: boolean } {
-    return { driver: 'skeleton', ready: false }
-  }
-}
-
-export default StoreService
+export { StoreService } from './service.js'
+export type { StoreServiceConfig } from './service.js'
+export {
+  SqliteStore,
+  openStore,
+  defaultDataDir,
+  resolveDataDir,
+  dbPathForDataDir,
+  mapSqliteError,
+  LATEST_SCHEMA_VERSION,
+} from './sqlite-store.js'
+export { MIGRATIONS } from './migrations.js'
+export type { Migration } from './migrations.js'
+export type {
+  AlertRow,
+  AnalysisRow,
+  BaselineRecord,
+  CaseRow,
+  ConfigEventRecord,
+  EventQueryFilter,
+  EventQueryResult,
+  FeedbackRow,
+  InsertEventsResult,
+  LlmStepRow,
+  MemoryItemRow,
+  PruneOptions,
+  PruneResult,
+  ResponseActionRow,
+  RunRecord,
+  Store,
+  StoreDescription,
+  StoreOptions,
+} from './types.js'
