@@ -11,6 +11,15 @@
   "references": [
     {
       "path": "../core"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../policy"
+    },
+    {
+      "path": "../memory"
     }
   ]
 }

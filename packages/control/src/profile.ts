@@ -14,7 +14,7 @@ import { LlmService } from '@antibody/llm'
 import { ToolsService } from '@antibody/tools'
 import { MemoryService } from '@antibody/memory'
 import { TriageService } from '@antibody/triage'
-import { ResponseService } from '@antibody/response'
+import { ResponseService, type ResponseServiceOptions } from '@antibody/response'
 import { ControlService } from './service.js'
 
 export interface ProfileContextOptions {
@@ -22,6 +22,8 @@ export interface ProfileContextOptions {
   policy?: unknown
   /** Optional data directory override (recorded on the returned handle). */
   dataDir?: string
+  /** Optional response service overrides (OS seam/clock for tests). */
+  response?: ResponseServiceOptions
 }
 
 export interface ProfileContext {
@@ -101,7 +103,9 @@ export async function createProfileContext(
           ? ctx.use(plugin, policy)
           : plugin === StoreService
             ? ctx.use(plugin, storeConfig)
-            : ctx.use(plugin)
+            : plugin === ResponseService && options.response !== undefined
+              ? ctx.use(plugin, options.response)
+              : ctx.use(plugin)
       fibers.push(fiber)
       await fiber
     }

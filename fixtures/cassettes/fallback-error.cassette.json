@@ -10,7 +10,7 @@
       "schema": "antibody.llm_cassette_entry.v1",
       "case_id": "case_2319a88aef29fa00",
       "step": 1,
-      "request_hash": "3500991c8cdd52d0eec3ee9c4b1f7c1eb308195d30fcabfa0d23d8655750b5a3",
+      "request_hash": "a74c3bfdb01e08093c72f1f52ef6f29ca2aa4d32ec92e245b57e99b4250ce67b",
       "prompt_version": "triage-v1",
       "tools_version": "tools-c14a1d1ddfbe0e66",
       "model": "antibody-triage",

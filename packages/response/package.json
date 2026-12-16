@@ -2,7 +2,7 @@
   "name": "@antibody/response",
   "version": "0.1.0",
   "private": true,
-  "description": "Cordis `ctx.response` service skeleton (alert/executors/guardrails in N7)",
+  "description": "Cordis `ctx.response` service: alert.v1 generation, policy-gated dry-run/notify/block arbitration, executors and OS guardrails (N7)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +17,9 @@
   },
   "dependencies": {
     "@antibody/core": "workspace:*",
+    "@antibody/memory": "workspace:*",
+    "@antibody/policy": "workspace:*",
+    "@antibody/store": "workspace:*",
     "cordis": "4.0.0-rc.15"
   }
 }

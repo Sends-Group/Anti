@@ -22,6 +22,8 @@ import {
 } from '@antibody/store'
 import { loadTraceFile, type IngestSummary } from '@antibody/source'
 import type { TriageDrainResult } from '@antibody/triage'
+import type {} from '@antibody/response'
+import type { ResponseServiceStatus } from '@antibody/response'
 import { createProfileContext } from './profile.js'
 
 const TIMESTAMP_RE = new RegExp(PATTERNS.timestamp)
@@ -53,12 +55,19 @@ export interface ReplayRequest {
   cassette?: string
   /** When true, drain the persistent triage queue to completion after ingest (N6). */
   drain?: boolean
+  /** Response tier override for the replay run: `dry-run` | `notify` (default) | `block`. */
+  responseMode?: string
+  /** Replay executor selection: `simulated` (default) or `os` (explicit real OS block actions). */
+  replayActions?: string
+  /** Explicit confirmation required to allow `block` response mode. */
+  confirmBlock?: boolean
 }
 
 export interface ReplayResult extends IngestSummary {
   data_dir: string
   ephemeral: boolean
   triage?: TriageDrainResult
+  response: ResponseServiceStatus
 }
 
 /**
@@ -84,10 +93,27 @@ export async function replayTrace(request: ReplayRequest): Promise<ReplayResult>
   const ephemeral = request.ephemeral === true
   const dataDir = ephemeral ? mkdtempSync(join(tmpdir(), 'antibody-ephemeral-')) : resolveDataDir(request.dataDir)
 
-  const handle = await createProfileContext('replay', {
-    policy: { profile: 'replay', data_dir: dataDir, mode },
-    dataDir,
-  })
+  const confirmBlock = request.confirmBlock === true
+  const responseMode = request.responseMode ?? 'notify'
+  const replayActions = request.replayActions ?? 'simulated'
+  const policyInput: Record<string, unknown> = {
+    profile: 'replay',
+    data_dir: dataDir,
+    mode,
+    response_mode: responseMode,
+    block: { enabled: confirmBlock, confirmed: confirmBlock },
+    replay: { actions: replayActions },
+  }
+  let handle: Awaited<ReturnType<typeof createProfileContext>>
+  try {
+    handle = await createProfileContext('replay', {
+      policy: policyInput,
+      dataDir,
+    })
+  } catch (error) {
+    if (ephemeral) rmSync(dataDir, { recursive: true, force: true })
+    throw error
+  }
   try {
     if (request.cassette !== undefined) {
       handle.ctx.llm.loadCassette(resolve(request.cassette))
@@ -101,7 +127,13 @@ export async function replayTrace(request: ReplayRequest): Promise<ReplayResult>
       request.drain === true
         ? await handle.ctx.triage.drain()
         : undefined
-    return { ...summary, data_dir: dataDir, ephemeral, ...(triage !== undefined ? { triage } : {}) }
+    return {
+      ...summary,
+      data_dir: dataDir,
+      ephemeral,
+      ...(triage !== undefined ? { triage } : {}),
+      response: handle.ctx.response.status(),
+    }
   } finally {
     await handle.dispose().catch(() => undefined)
     if (ephemeral) {
