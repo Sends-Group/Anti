@@ -9,11 +9,11 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
 
 - Architecture SSOT: workspace doc *Antibody V1 架构设计：AI 驱动、Cordis 插件化与 MVP 契约* (v2, rev 3)
 - Requirements SSOT: workspace doc *Antibody V1 需求分析* (v2, rev 2)
-- This repository is at **N6 (SEND-20)**: on top of the N1 skeleton (SEND-15), N2 store/event
-  pipeline (SEND-16), N3 baselines/signals/Cases (SEND-18), N4 LLM seam (SEND-17) and N5 fixed
-  read-only tools (SEND-19), it ships the persistent Triage Agent queue worker, `prompt/collect`
-  assembly, bounded agent loop, Verdict.v1 validation + repair retry, non-AI degraded fallback,
-  deterministic memory-suppression gate/precedent hints, `llm_steps` audit and `agent/step` events.
+- This repository is at **N7 (SEND-21)**: on top of the N1 skeleton (SEND-15), N2 store/event
+  pipeline (SEND-16), N3 baselines/signals/Cases (SEND-18), N4 LLM seam (SEND-17), N5 fixed
+  read-only tools (SEND-19) and N6 Triage Agent (SEND-20), it ships `antibody.alert.v1`
+  generation, `response/request` policy arbitration, dry-run / notify / simulated / guarded OS
+  response executors, `response/executed` audit and alert query/export commands.
 
 ## What N1 ships
 
@@ -124,6 +124,51 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   ingest, cassette miss hard failure, tool denial, memory suppression gate, prompt/collect waterfall
   + precedents + memory refs, worker concurrency, dispose cleanup, candidate validation and hash).
 
+## What N7 ships (SEND-21)
+
+- **`ctx.response` service (`@antibody/response`)**: listens to `verdict/created` and generates
+  `antibody.alert.v1` only for `analysis_origin ∈ {ai, degraded_fallback}` verdicts of
+  `suspicious`/`malicious` severity (benign and `memory_suppression` produce no alert or action).
+  `alert_id = al_ + hex16(sha256(case_id))`, `alerts.case_id UNIQUE` and deterministic evidence/
+  entity derivation make repeated replay idempotent; evidence refs are enriched with real event
+  `ts`/`event_kind` from the store, entities come from the Case context, and redaction metadata
+  records the applied rules. Degraded-fallback alerts are explicitly non-AI (`ai_generated=false`,
+  `degraded_reason`, `model_meta=null`) and notify-only.
+- **Policy arbitration (`response/request` waterfall)**: default `notify` records the alert and
+  emits a JSON notify log line (`<data_dir>/logs/agent.jsonl`) with no OS side effects and
+  downgrades any recommendation (including `block_process`); `dry-run` records a rehearsal
+  (`dry_run`, `simulated`/`would_execute`) with neither notify output nor OS action; `block`
+  requires explicit `enabled` + `confirmed` policy (config validation and runtime defense) and
+  only reaches an executor when origin is `ai`, verdict is suspicious/malicious, action is
+  `block_process`, severity/confidence meet thresholds, and the target is the Case subject.
+  `degraded_fallback` is always forced to notify and can never block or use the OS executor.
+- **Executors**: `DryRunExecutor`, `NotifyExecutor`, `SimulatedExecutor` (replay default) and
+  `OsExecutor`. Replay uses the simulated executor unless `replay.actions=os` /
+  `--replay-actions=os` is explicitly set (live uses `os` by default, still gated).
+- **`OsExecutor` guardrails**: refuses pid ≤ 1, the agent process itself/parent, non-subject
+  targets, `protected_exes`, active-baseline protected exes and kernel threads (pid 2 /
+  `PF_KTHREAD` / kthreadd children); reads `/proc/<pid>/stat` and requires `starttime` to equal
+  `subject.start_time_ticks` exactly (PID-reuse protection); missing/zombie targets are
+  `already_exited`; otherwise `SIGTERM` → 500ms grace → `SIGKILL` only if the same process is
+  alive. Guardrail rejections record `E_BLOCK_REFUSED` (`refused`) and signal/OS errors record
+  `E_BLOCK_FAILED` (`failed`) without further signals; every outcome is persisted in
+  `response_actions` and emitted as `response/executed`.
+- **Idempotent response audit**: `response_actions UNIQUE(alert_id, idempotency_key)` with
+  `idempotency_key=alert_id`; re-running an alert returns the first recorded result without
+  signalling again. `alerts` + `response_actions` are committed in one transaction.
+- **CLI**: `antibody replay` gains `--response-mode <dry-run|notify|block>`, `--confirm-block`
+  (explicit confirmation required for block) and `--replay-actions <simulated|os>`; new
+  `antibody alerts list [--origin|--case-id|--limit]`, `antibody alerts show <alert_id>`
+  (analysis + evidence events/memories + `llm_steps` tool audit + response actions) and
+  `antibody alerts export [--origin|--case-id|--output <file>]`.
+- **Tests**: `packages/response/test/response.test.ts` (alert.v1 evidence/entities/idempotency,
+  A4 no-alert paths, dry-run/notify/block/simulated/OS flows, thresholds, explicit confirmation,
+  all guardrail refusals, signal failure audit, degraded fallback never blocks, waterfall
+  override, `planResponse` units and Linux `/proc` harmless-target integration) and
+  `packages/cli/test/alerts-cli.test.ts` (CLI replay modes, alerts list/show/export, idempotency
+  and guarded OS path). The policy prompt section is now response-mode independent so the same
+  cassette replays across dry-run/notify/block verification.
+
 ## What N5 ships (SEND-19)
 
 - **Fixed read-only tool registry (`ctx.tools`, `@antibody/tools`)**: registers the six built-in
@@ -184,8 +229,8 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   `antibody events show <event_id>`, and `antibody doctor [--profile <p>] [--strict]` (exits 2
   when degraded). Replay is **ingest-only** in N2; triage/response wiring lands in N6–N9.
 
-Not yet implemented (owned by N7–N10): alert/response executors,
-feedback/memory service, UDS daemon, Linux collector sidecar.
+Not yet implemented (owned by N8–N10): feedback/memory service, UDS daemon/config hot
+reload, Linux collector sidecar.
 
 ## Layout
 
@@ -212,6 +257,8 @@ node packages/cli/dist/bin.js baseline learn --from-trace fixtures/traces/clean.
 node packages/cli/dist/bin.js replay fixtures/traces/attack.trace.ndjson --data-dir /tmp/antibody-demo --cassette fixtures/cassettes/attack-chain.cassette.json --drain
 node packages/cli/dist/bin.js cases list --data-dir /tmp/antibody-demo --status queued
 node packages/cli/dist/bin.js events list --data-dir /tmp/antibody-demo --kind file.access
+node packages/cli/dist/bin.js alerts list --data-dir /tmp/antibody-demo
+node packages/cli/dist/bin.js alerts show al_876c90b4ef564b34 --data-dir /tmp/antibody-demo
 node packages/cli/dist/bin.js doctor --data-dir /tmp/antibody-demo --strict
 ```
 

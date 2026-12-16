@@ -38,3 +38,17 @@ export type {
   BaselineActivateRequest,
   BaselineActivateResult,
 } from './baseline.js'
+
+export {
+  listAlerts,
+  showAlert,
+  exportAlerts,
+} from './alerts.js'
+export type {
+  AlertListRequest,
+  AlertListResult,
+  AlertShowResult,
+  AlertEvidenceLookup,
+  AlertExportRequest,
+  AlertExportResult,
+} from './alerts.js'

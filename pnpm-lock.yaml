@@ -144,6 +144,15 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@antibody/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@antibody/store':
+        specifier: workspace:*
+        version: link:../store
       cordis:
         specifier: 4.0.0-rc.15
         version: 4.0.0-rc.15

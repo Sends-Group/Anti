@@ -16,6 +16,9 @@ import {
 import {
   baselineActivate,
   baselineExport,
+  exportAlerts,
+  listAlerts,
+  showAlert,
   baselineImport,
   baselineLearn,
   baselineList,
@@ -306,6 +309,16 @@ export function createProgram(): Command {
     .option('--mode <mode>', 'learn (ingest only, no Cases) or detect (build queued Cases; default detect)')
     .option('--cassette <file>', 'load an offline antibody.cassette.v1 file for cassette replay')
     .option('--drain', 'after ingest, drain the persistent triage queue to completion (N6)')
+    .option(
+      '--response-mode <mode>',
+      'response tier: dry-run, notify (default) or block (requires --confirm-block)',
+    )
+    .option(
+      '--replay-actions <actions>',
+      'replay response executor: simulated (default) or os (explicitly permits real OS block actions)',
+    )
+    .option('--confirm-block', 'explicitly confirm block response mode for this replay run')
+    .option('--confirm', 'alias for --confirm-block (explicit block confirmation)')
     .action(
       async (
         traceFile: string,
@@ -317,6 +330,10 @@ export function createProgram(): Command {
           mode?: string
           cassette?: string
           drain?: boolean
+          responseMode?: string
+          replayActions?: string
+          confirmBlock?: boolean
+          confirm?: boolean
         },
       ) => {
         try {
@@ -330,6 +347,9 @@ export function createProgram(): Command {
             ...(options.mode !== undefined ? { mode: options.mode } : {}),
             ...(options.cassette !== undefined ? { cassette: options.cassette } : {}),
             drain: options.drain === true,
+            ...(options.responseMode !== undefined ? { responseMode: options.responseMode } : {}),
+            ...(options.replayActions !== undefined ? { replayActions: options.replayActions } : {}),
+            ...(options.confirmBlock === true || options.confirm === true ? { confirmBlock: true } : {}),
           })
           printJson({ ok: true, ...result })
         } catch (error) {
@@ -494,6 +514,68 @@ export function createProgram(): Command {
     })
 
   // -------------------------------------------------------------------------
+  // alerts (read-only queries / export, N7)
+  // -------------------------------------------------------------------------
+  const alerts = program
+    .command('alerts')
+    .description('query and export generated antibody.alert.v1 records (read-only; no agent required)')
+
+  alerts
+    .command('list')
+    .description('list generated alerts')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--origin <origin>', 'filter by analysis origin (ai|degraded_fallback)')
+    .option('--case-id <case_id>', 'filter by case id')
+    .option('--limit <n>', 'max alerts to return (1-1000, default 100)')
+    .action((options: { dataDir?: string; origin?: string; caseId?: string; limit?: string }) => {
+      try {
+        const limit = parseIntOption(options.limit, 'limit', 1, 1000)
+        const result = listAlerts({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.origin !== undefined ? { origin: options.origin } : {}),
+          ...(options.caseId !== undefined ? { caseId: options.caseId } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  alerts
+    .command('show <alert_id>')
+    .description('show one alert with its analysis, evidence, tool audit and response actions')
+    .option('--data-dir <dir>', 'data directory')
+    .action((alertId: string, options: { dataDir?: string }) => {
+      try {
+        printJson({ ok: true, ...showAlert(alertId, options.dataDir) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  alerts
+    .command('export')
+    .description('export alerts as a JSON array (optionally to a file)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--origin <origin>', 'filter by analysis origin (ai|degraded_fallback)')
+    .option('--case-id <case_id>', 'filter by case id')
+    .option('--output <file>', 'write exported alerts JSON to a file')
+    .action((options: { dataDir?: string; origin?: string; caseId?: string; output?: string }) => {
+      try {
+        const result = exportAlerts({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.origin !== undefined ? { origin: options.origin } : {}),
+          ...(options.caseId !== undefined ? { caseId: options.caseId } : {}),
+          ...(options.output !== undefined ? { output: options.output } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  // -------------------------------------------------------------------------
   // events (read-only queries, N2)
   // -------------------------------------------------------------------------
   const events = program.command('events').description('query ingested events (read-only; no agent required)')
@@ -620,7 +702,8 @@ export function createProgram(): Command {
     [
       '',
       'Model endpoints default to localhost; external endpoints require llm.endpoint_confirmed=true.',
-      'Response mode defaults to notify; block requires explicit enabled+confirmed policy values.',
+      'Response mode defaults to notify; block requires explicit confirmed policy (--response-mode block --confirm-block).',
+      'Replay response actions default to the simulated executor; --replay-actions=os explicitly enables guarded OS block actions.',
       'Replay ingests events and, in detect mode, builds queued candidate Cases (learn mode builds none).',
       'Baselines are learned from clean traces and hot-activated with a monotonically increasing generation.',
     ].join('\n'),
