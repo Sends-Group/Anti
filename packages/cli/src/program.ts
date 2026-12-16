@@ -1,18 +1,21 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Command } from 'commander'
 import {
   AntibodyError,
   PROFILE_NAME_LIST,
   PROFILE_PRESETS,
+  isProfileName,
   parseEndpoint,
   toSerializedError,
   validatePolicy,
   validateProfileConfig,
   type PolicySnapshot,
   type ProfileName,
+  type StatusReport,
 } from '@antibody/core'
+import { listAvailablePrompts, readConfigFile } from '@antibody/policy'
 import {
   baselineActivate,
   baselineExport,
@@ -23,16 +26,25 @@ import {
   baselineLearn,
   baselineList,
   baselineShow,
+  buildDoctorFromStatus,
+  controlRequest,
   createProfileContext,
   feedbackMark,
+  getAnalysis,
   getCase,
   getEvent,
+  listAnalyses,
   listCases,
   listEvents,
   listMemory,
+  offlineConfigEvents,
+  offlinePolicyInfo,
+  offlineStatusReport,
+  offlineToolsList,
   replayTrace,
   revokeMemory,
   runDoctor,
+  startAgentRuntime,
   type ProfileContext,
 } from '@antibody/control'
 import type { LlmService } from '@antibody/llm'
@@ -59,6 +71,42 @@ function parseIntOption(value: string | undefined, name: string, min: number, ma
     throw new AntibodyError('E_CONFIG_INVALID', `${name} must be between ${min} and ${max}`, { [name]: value })
   }
   return parsed
+}
+
+async function agentOrNull(
+  op: string,
+  args: Record<string, unknown>,
+  dataDir?: string,
+  timeoutMs?: number,
+): Promise<unknown | null> {
+  try {
+    return await controlRequest(op, args, {
+      ...(dataDir !== undefined ? { dataDir } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    })
+  } catch (error) {
+    if (error instanceof AntibodyError && error.code === 'E_NO_AGENT') return null
+    throw error
+  }
+}
+
+function parseNumberOption(value: string | undefined, name: string, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new AntibodyError('E_CONFIG_INVALID', `${name} must be a number between ${min} and ${max}`, {
+      [name]: value,
+    })
+  }
+  return parsed
+}
+
+function csvOption(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
 }
 
 function readPolicyConfig(path: string): { raw: unknown; policy: PolicySnapshot } {
@@ -394,10 +442,15 @@ export function createProgram(): Command {
 
   baseline
     .command('activate <baseline_id>')
-    .description('atomically activate a stored baseline (generation increments; invalid keeps the old baseline)')
+    .description('atomically activate a stored baseline (hot via agent UDS when running; generation increments)')
     .option('--data-dir <dir>', 'data directory')
-    .action((baselineId: string, options: { dataDir?: string }) => {
+    .action(async (baselineId: string, options: { dataDir?: string }) => {
       try {
+        const remote = await agentOrNull('baseline.activate', { baseline_id: baselineId }, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
         const result = baselineActivate({
           baselineId,
           ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
@@ -459,11 +512,20 @@ export function createProgram(): Command {
 
   baseline
     .command('import <file>')
-    .description('validate and import a baseline JSON file (invalid records fail with E_BASELINE_INVALID)')
+    .description('validate and import a baseline JSON file (hot via agent UDS when running; invalid E_BASELINE_INVALID)')
     .option('--data-dir <dir>', 'data directory')
     .option('--activate', 'activate the imported baseline')
-    .action((file: string, options: { dataDir?: string; activate?: boolean }) => {
+    .action(async (file: string, options: { dataDir?: string; activate?: boolean }) => {
       try {
+        const remote = await agentOrNull(
+          'baseline.import',
+          { file: resolve(file), activate: options.activate === true },
+          options.dataDir,
+        )
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
         const result = baselineImport({
           file,
           ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
@@ -593,8 +655,21 @@ export function createProgram(): Command {
     .option('--json', 'output JSON (the default machine-readable output)')
     .option('--data-dir <dir>', 'data directory')
     .action(
-      (alertId: string, options: { verdict: string; note?: string; dataDir?: string }) => {
+      async (alertId: string, options: { verdict: string; note?: string; dataDir?: string }) => {
         try {
+          const remote = await agentOrNull(
+            'feedback.mark',
+            {
+              alert_id: alertId,
+              verdict: options.verdict,
+              ...(options.note !== undefined ? { note: options.note } : {}),
+            },
+            options.dataDir,
+          )
+          if (remote !== null) {
+            printJson({ ok: true, ...(remote as Record<string, unknown>) })
+            return
+          }
           const result = feedbackMark({
             alertId,
             verdict: options.verdict,
@@ -640,11 +715,16 @@ export function createProgram(): Command {
 
   memory
     .command('revoke <memory_id>')
-    .description('revoke a memory item (sets active=false, bumps generation, keeps the row for audit)')
+    .description('revoke a memory item (hot via agent UDS when running; sets active=false, bumps generation)')
     .option('--json', 'output JSON (the default machine-readable output)')
     .option('--data-dir <dir>', 'data directory')
-    .action((memoryId: string, options: { dataDir?: string }) => {
+    .action(async (memoryId: string, options: { dataDir?: string }) => {
       try {
+        const remote = await agentOrNull('memory.revoke', { memory_id: memoryId }, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
         const result = revokeMemory({
           memoryId,
           ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
@@ -733,12 +813,19 @@ export function createProgram(): Command {
   // -------------------------------------------------------------------------
   program
     .command('doctor')
-    .description('check data dir, store schema and source availability (--strict exits 2 when degraded)')
+    .description('check agent/status.v1 health or offline store (--strict exits 2 when degraded)')
     .option('--data-dir <dir>', 'data directory')
-    .option('--profile <profile>', 'profile to check (live|replay|test, default replay)')
+    .option('--profile <profile>', 'profile to check offline (live|replay|test, default replay)')
     .option('--strict', 'exit with code 2 when any check is degraded/unavailable')
-    .action((options: { dataDir?: string; profile?: string; strict?: boolean }) => {
+    .action(async (options: { dataDir?: string; profile?: string; strict?: boolean }) => {
       try {
+        const remote = await agentOrNull('doctor', {}, options.dataDir)
+        if (remote !== null) {
+          const result = remote as { degraded: boolean }
+          printJson(result)
+          if (options.strict === true && result.degraded) process.exitCode = 2
+          return
+        }
         const result = runDoctor({
           ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
           ...(options.profile !== undefined ? { profile: options.profile } : {}),
@@ -777,6 +864,435 @@ export function createProgram(): Command {
       await runModelDoctor(options)
     })
 
+  // -------------------------------------------------------------------------
+  // agent runtime + UDS control plane (N9)
+  // -------------------------------------------------------------------------
+  const agent = program
+    .command('agent')
+    .description('resident agent runtime (UDS control plane, health.json, graceful SIGTERM)')
+
+  agent
+    .command('run')
+    .description('run the resident agent (default mode=detect, response_mode=notify; SIGTERM graceful stop)')
+    .option('--profile <profile>', 'profile: live (default) | replay | test (or from --config)')
+    .option('--config <file>', 'policy.v1 JSON/YAML config file')
+    .option('--data-dir <dir>', 'data directory (default ~/.local/share/antibody or $ANTIBODY_DATA_DIR)')
+    .option('--mode <mode>', 'startup mode override: learn | detect')
+    .option(
+      '--response-mode <mode>',
+      'startup response tier override: dry-run | notify | block (block requires --confirm)',
+    )
+    .option('--confirm', 'explicitly confirm block response mode (alias: --confirm-block)')
+    .option('--confirm-block', 'explicitly confirm block response mode')
+    .option('--cassette <file>', 'load an offline antibody.cassette.v1 file into the cassette adapter')
+    .action(
+      async (options: {
+        profile?: string
+        config?: string
+        dataDir?: string
+        mode?: string
+        responseMode?: string
+        confirm?: boolean
+        confirmBlock?: boolean
+        cassette?: string
+      }) => {
+        try {
+          const runtime = await startAgentRuntime({
+            ...(options.profile !== undefined ? { profile: options.profile } : {}),
+            ...(options.config !== undefined ? { config: options.config } : {}),
+            ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+            ...(options.mode !== undefined ? { mode: options.mode } : {}),
+            ...(options.responseMode !== undefined ? { responseMode: options.responseMode } : {}),
+            ...(options.confirm === true || options.confirmBlock === true ? { confirmBlock: true } : {}),
+            ...(options.cassette !== undefined ? { cassette: options.cassette } : {}),
+          })
+          printJson({
+            ok: true,
+            agent: 'running',
+            pid: runtime.pid,
+            profile: runtime.profile,
+            data_dir: runtime.dataDir,
+            socket_path: runtime.socketPath,
+            health_path: runtime.healthPath,
+          })
+          let stopping = false
+          const shutdown = () => {
+            if (stopping) return
+            stopping = true
+            void runtime.stop().catch(() => {
+              process.exitCode = 1
+            })
+          }
+          process.once('SIGTERM', shutdown)
+          process.once('SIGINT', shutdown)
+          await runtime.stopped
+          process.removeListener('SIGTERM', shutdown)
+          process.removeListener('SIGINT', shutdown)
+        } catch (error) {
+          fail(error)
+        }
+      },
+    )
+
+  agent
+    .command('shutdown')
+    .description('ask the running agent to stop gracefully via UDS (E_NO_AGENT when not running)')
+    .option('--data-dir <dir>', 'data directory')
+    .action(async (options: { dataDir?: string }) => {
+      try {
+        const result = await controlRequest('agent.shutdown', {}, {
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...(result as Record<string, unknown>) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  // -------------------------------------------------------------------------
+  // status (status.v1 via UDS or offline DB/health.json)
+  // -------------------------------------------------------------------------
+  program
+    .command('status')
+    .description('print antibody.status.v1 (UDS when agent running; offline DB/health.json otherwise)')
+    .option('--json', 'output JSON status.v1 (the default machine-readable output)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--profile <profile>', 'profile hint for offline status (live|replay|test)')
+    .action(async (options: { json?: boolean; dataDir?: string; profile?: string }) => {
+      try {
+        const remote = await agentOrNull('status.get', {}, options.dataDir)
+        const status = (remote ?? offlineStatusReport({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.profile !== undefined ? { profile: options.profile } : {}),
+        })) as StatusReport
+        printJson({ ok: true, ...status })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  // -------------------------------------------------------------------------
+  // mode / response-mode / policy / config / prompts / tools / analyses
+  // -------------------------------------------------------------------------
+  const mode = program.command('mode').description('get or hot-update the agent detection mode (learn|detect)')
+  mode
+    .command('get')
+    .description('show current mode (offline reads health.json/state when no agent)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--profile <profile>', 'profile hint for offline status')
+    .action(async (options: { dataDir?: string; profile?: string }) => {
+      try {
+        const remote = await agentOrNull('mode.get', {}, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
+        const status = offlineStatusReport({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.profile !== undefined ? { profile: options.profile } : {}),
+        })
+        printJson({ ok: true, mode: status.mode, offline: true })
+      } catch (error) {
+        fail(error)
+      }
+    })
+  mode
+    .command('set <mode>')
+    .description('hot-update mode without restarting the agent (learn|detect; requires running agent)')
+    .option('--data-dir <dir>', 'data directory')
+    .action(async (modeValue: string, options: { dataDir?: string }) => {
+      try {
+        const result = await controlRequest('mode.set', { mode: modeValue }, {
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...(result as Record<string, unknown>) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  const responseMode = program
+    .command('response-mode')
+    .description('get or hot-update the response tier (dry-run|notify|block; block requires --confirm)')
+  responseMode
+    .command('get')
+    .description('show current response mode (offline reads health.json/state when no agent)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--profile <profile>', 'profile hint for offline status')
+    .action(async (options: { dataDir?: string; profile?: string }) => {
+      try {
+        const remote = await agentOrNull('response-mode.get', {}, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
+        const status = offlineStatusReport({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.profile !== undefined ? { profile: options.profile } : {}),
+        })
+        printJson({ ok: true, response_mode: status.response_mode, offline: true })
+      } catch (error) {
+        fail(error)
+      }
+    })
+  responseMode
+    .command('set <mode>')
+    .description('hot-update response mode without restarting the agent (block requires --confirm)')
+    .option('--confirm', 'explicitly confirm block response mode (never enabled implicitly)')
+    .option('--data-dir <dir>', 'data directory')
+    .action(async (modeValue: string, options: { confirm?: boolean; dataDir?: string }) => {
+      try {
+        const result = await controlRequest(
+          'response-mode.set',
+          { response_mode: modeValue, confirm: options.confirm === true },
+          { ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}) },
+        )
+        printJson({ ok: true, ...(result as Record<string, unknown>) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  const policy = program.command('policy').description('get or hot-update the validated policy snapshot')
+  policy
+    .command('get')
+    .description('show current policy.v1 snapshot and generations')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--profile <profile>', 'profile hint for offline policy defaults')
+    .action(async (options: { dataDir?: string; profile?: string }) => {
+      try {
+        const remote = await agentOrNull('policy.get', {}, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
+        const info = offlinePolicyInfo(options.dataDir, {
+          ...(options.profile !== undefined ? { profile: options.profile } : {}),
+        })
+        printJson({
+          ok: true,
+          policy: info.policy,
+          generation: info.generation,
+          config_generation: info.config_generation,
+          last_error: info.last_error,
+          offline: true,
+        })
+      } catch (error) {
+        fail(error)
+      }
+    })
+  policy
+    .command('set')
+    .description('hot-update policy fields (mode/response_mode/thresholds/tools/llm; block requires --confirm)')
+    .option('--config <file>', 'JSON/YAML file with the patch object')
+    .option('--mode <mode>', 'learn | detect')
+    .option('--response-mode <mode>', 'dry-run | notify | block')
+    .option('--block-min-severity <severity>', 'info | low | medium | high | critical')
+    .option('--block-min-confidence <n>', 'block confidence threshold (0..1)')
+    .option('--protected-exes <csv>', 'comma-separated protected executable paths')
+    .option('--prompt-version <version>', 'prompt version slug (template must exist)')
+    .option('--tools-enabled <csv>', 'comma-separated enabled tools (fixed allowlist only)')
+    .option('--llm-base-url <url>', 'model endpoint base URL (external requires confirmation in config)')
+    .option('--llm-model <model>', 'model name')
+    .option('--llm-endpoint-confirmed', 'confirm a non-localhost model endpoint')
+    .option('--confirm', 'explicitly confirm block response mode')
+    .option('--data-dir <dir>', 'data directory')
+    .action(
+      async (options: {
+        config?: string
+        mode?: string
+        responseMode?: string
+        blockMinSeverity?: string
+        blockMinConfidence?: string
+        protectedExes?: string
+        promptVersion?: string
+        toolsEnabled?: string
+        llmBaseUrl?: string
+        llmModel?: string
+        llmEndpointConfirmed?: boolean
+        confirm?: boolean
+        dataDir?: string
+      }) => {
+        try {
+          const patch: Record<string, unknown> = {}
+          if (options.config !== undefined) {
+            let raw: unknown
+            try {
+              raw = readConfigFile(options.config)
+            } catch (error) {
+              throw error
+            }
+            if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+              throw new AntibodyError('E_CONFIG_INVALID', 'policy patch config must be an object')
+            }
+            Object.assign(patch, raw as Record<string, unknown>)
+          }
+          if (options.mode !== undefined) patch.mode = options.mode
+          if (options.responseMode !== undefined) patch.response_mode = options.responseMode
+          if (options.blockMinSeverity !== undefined) patch.block_min_severity = options.blockMinSeverity
+          const confidence = parseNumberOption(options.blockMinConfidence, 'block-min-confidence', 0, 1)
+          if (confidence !== undefined) patch.block_min_confidence = confidence
+          const protectedExes = csvOption(options.protectedExes)
+          if (protectedExes !== undefined) patch.protected_exes = protectedExes
+          if (options.promptVersion !== undefined) patch.prompt_version = options.promptVersion
+          const toolsEnabled = csvOption(options.toolsEnabled)
+          if (toolsEnabled !== undefined) patch.tools = { enabled: toolsEnabled }
+          if (
+            options.llmBaseUrl !== undefined ||
+            options.llmModel !== undefined ||
+            options.llmEndpointConfirmed === true
+          ) {
+            const llm: Record<string, unknown> = {}
+            if (options.llmBaseUrl !== undefined) llm.base_url = options.llmBaseUrl
+            if (options.llmModel !== undefined) llm.model = options.llmModel
+            if (options.llmEndpointConfirmed === true) llm.endpoint_confirmed = true
+            patch.llm = llm
+          }
+          const result = await controlRequest(
+            'policy.set',
+            { patch, confirm: options.confirm === true },
+            { ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}) },
+          )
+          printJson({ ok: true, ...(result as Record<string, unknown>) })
+        } catch (error) {
+          fail(error)
+        }
+      },
+    )
+
+  const config = program
+    .command('config')
+    .description('hot-reload policy/tools/prompt config and inspect config_events audit')
+
+  config
+    .command('reload')
+    .description('validate and atomically reload config/policy.* + config/tools.* + prompts (invalid keeps old snapshot)')
+    .option('--data-dir <dir>', 'data directory')
+    .action(async (options: { dataDir?: string }) => {
+      try {
+        const result = await controlRequest('config.reload', {}, {
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...(result as Record<string, unknown>) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  config
+    .command('events')
+    .description('list config_events audit rows (ok/rejected with error)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--limit <n>', 'max rows (1-1000, default 100)')
+    .action(async (options: { dataDir?: string; limit?: string }) => {
+      try {
+        const limit = parseIntOption(options.limit, 'limit', 1, 1000)
+        const remote = await agentOrNull(
+          'config.events.list',
+          { ...(limit !== undefined ? { limit } : {}) },
+          options.dataDir,
+        )
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
+        const result = offlineConfigEvents(options.dataDir, limit ?? 100)
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  const registerPrompts = (cmd: Command): void => {
+    cmd
+      .command('list')
+      .description('list available prompt templates (data-dir prompts and repository prompts)')
+      .option('--data-dir <dir>', 'data directory')
+      .option('--profile <profile>', 'profile hint for offline policy defaults')
+      .action(async (options: { dataDir?: string; profile?: string }) => {
+        try {
+          const remote = await agentOrNull('prompt.list', {}, options.dataDir)
+          if (remote !== null) {
+            printJson({ ok: true, ...(remote as Record<string, unknown>) })
+            return
+          }
+          const info = offlinePolicyInfo(options.dataDir, {
+            ...(options.profile !== undefined ? { profile: options.profile } : {}),
+          })
+          const dataDir = options.dataDir
+          printJson({
+            ok: true,
+            prompts: listAvailablePrompts(dataDir),
+            prompt_version: info.policy.prompt_version,
+            ...(dataDir !== undefined ? { data_dir: dataDir } : {}),
+            offline: true,
+          })
+        } catch (error) {
+          fail(error)
+        }
+      })
+  }
+  registerPrompts(program.command('prompts').description('inspect prompt templates'))
+  registerPrompts(program.command('prompt').description('alias for prompts'))
+
+  program
+    .command('tools')
+    .description('inspecting the fixed read-only tool set')
+    .command('list')
+    .description('list fixed allowlist tools, enabled flags and tools_version')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--profile <profile>', 'profile hint for offline policy defaults')
+    .action(async (options: { dataDir?: string; profile?: string }) => {
+      try {
+        const remote = await agentOrNull('tools.list', {}, options.dataDir)
+        if (remote !== null) {
+          printJson({ ok: true, ...(remote as Record<string, unknown>) })
+          return
+        }
+        const result = offlineToolsList(
+          options.dataDir,
+          options.profile,
+        )
+        printJson({ ok: true, ...result, offline: true })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  const analyses = program
+    .command('analyses')
+    .description('query triage analysis records and their tool audit (read-only; no agent required)')
+  analyses
+    .command('list')
+    .description('list analysis records (verdict.v1)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--case-id <case_id>', 'filter by case id')
+    .option('--limit <n>', 'max analyses to return (1-1000, default 100)')
+    .action((options: { dataDir?: string; caseId?: string; limit?: string }) => {
+      try {
+        const limit = parseIntOption(options.limit, 'limit', 1, 1000)
+        const result = listAnalyses({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.caseId !== undefined ? { caseId: options.caseId } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+  analyses
+    .command('show <analysis_id>')
+    .description('show one analysis record with llm_steps audit and generated alert')
+    .option('--data-dir <dir>', 'data directory')
+    .action((analysisId: string, options: { dataDir?: string }) => {
+      try {
+        printJson({ ok: true, ...getAnalysis(analysisId, options.dataDir) })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
   program.addHelpText(
     'after',
     [
@@ -788,6 +1304,11 @@ export function createProgram(): Command {
       'Baselines are learned from clean traces and hot-activated with a monotonically increasing generation.',
       'feedback mark false_positive writes an active suppression + precedent transaction; confirmed writes a precedent only (never suppresses).',
       'Memory items are written only by explicit human feedback/CLI/UDS; memory revoke keeps the row for audit and bumps generation.',
+      'agent run starts the resident runtime (UDS run/agent.sock 0600 in a 0700 dir, atomic health.json); SIGTERM stops gracefully.',
+      'status --json prints antibody.status.v1; doctor --strict exits 2 when degraded; read-only commands work without an agent.',
+      'mode/response-mode/policy/config reload write commands require the running agent (E_NO_AGENT otherwise); block requires --confirm.',
+      'config reload validates policy/tools/prompts atomically; invalid packages keep the old snapshot, set last_error and log a rejected config_event.',
+      'prompts list, tools list, analyses list|show query current config/DB; UDS routes hot feedback/baseline activation when an agent is running.',
     ].join('\n'),
   )
 

@@ -53,6 +53,9 @@ importers:
       '@antibody/llm':
         specifier: workspace:*
         version: link:../llm
+      '@antibody/policy':
+        specifier: workspace:*
+        version: link:../policy
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -141,6 +144,9 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/store':
+        specifier: workspace:*
+        version: link:../store
       cordis:
         specifier: 4.0.0-rc.15
         version: 4.0.0-rc.15

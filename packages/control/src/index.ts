@@ -62,3 +62,37 @@ export type {
   MemoryRevokeRequest,
   MemoryRevokeCliResult,
 } from './memory.js'
+
+export {
+  collectStatusReport,
+  offlineStatusReport,
+  offlinePolicyInfo,
+  buildDoctorFromStatus,
+  offlineToolsList,
+  offlineConfigEvents,
+  resolveProfileOrThrow,
+} from './status.js'
+export type { AgentIdentity, OfflinePolicyInfo, OfflineToolsList } from './status.js'
+export { listAnalyses, getAnalysis } from './analyses.js'
+export type {
+  AnalysisListRequest,
+  AnalysisListResult,
+  AnalysisShowResult,
+} from './analyses.js'
+export {
+  agentSocketPath,
+  agentHealthPath,
+  controlRequest,
+  isAgentReachable,
+  readHealthFile,
+  ControlUdsServer,
+  writeJsonAtomic,
+} from './uds.js'
+export type {
+  ControlClientOptions,
+  ControlHandler,
+  ControlHandlerOutput,
+  UdsServerOptions,
+} from './uds.js'
+export { startAgentRuntime, resolveAgentPolicy } from './runtime.js'
+export type { AgentRuntime, AgentRuntimeOptions, ResolvedAgentPolicy } from './runtime.js'
