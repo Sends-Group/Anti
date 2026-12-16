@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Antibody N11 live reasoning runner (R1-R5).
+#
+# Requires a real OpenAI-compatible model endpoint; defaults to the project's
+# confirmed local gateway (http://127.0.0.1:3425/v1, model
+# auto/deepseek-v4.1-flash). The API key is read only from ANTIBODY_LLM_API_KEY.
+# When no endpoint is reachable every R item is explicitly SKIP (exit 0) unless
+# --require-live is passed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+if [[ "${ANTIBODY_E2E_SKIP_BUILD:-0}" != "1" ]]; then
+  if ! pnpm -s build >/dev/null 2>&1; then
+    echo "pnpm build failed; showing output:" >&2
+    pnpm build >&2
+    exit 1
+  fi
+fi
+
+exec node --import tsx tests/live/run-reasoning.ts "$@"
