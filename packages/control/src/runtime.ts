@@ -15,6 +15,7 @@ import {
   type PersistedPolicyState,
 } from '@antibody/policy'
 import type { ResponseServiceOptions } from '@antibody/response'
+import { SourceLinux, type SourceLinuxOptions } from '@antibody/source'
 import { createProfileContext, type ProfileContext } from './profile.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -42,6 +43,18 @@ export interface AgentRuntimeOptions {
   beforeStart?: (ctx: Context) => Promise<void> | void
   /** Graceful shutdown grace for in-flight triage work (default 1500ms). */
   gracefulTimeoutMs?: number
+  /** Live profile: record ingested events as a replayable `antibody.trace.v1` file. */
+  record?: string
+  /** Live profile: explicit collector helper path (`--collector-bin`). */
+  collectorBin?: string
+  /** Live profile: file capture filter passed to the helper (`default` | `all`). */
+  fileCapture?: 'default' | 'all'
+  /** Live profile: optional target PID namespace `dev:ino` passed to the helper. */
+  collectorPidNamespace?: string
+  /** Live profile: optional host label passed to the helper. */
+  collectorHost?: string
+  /** Test seam: overrides merged into the live `SourceLinux` constructor options. */
+  liveSourceOptions?: Partial<SourceLinuxOptions>
 }
 
 export interface AgentRuntime {
@@ -182,12 +195,46 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     throw error
   }
 
+  let liveSource: SourceLinux | null = null
+  let liveStream: Promise<unknown> | null = null
+
+  const stopLive = async (): Promise<void> => {
+    if (liveSource === null) return
+    await liveSource.stop().catch(() => undefined)
+    if (liveStream !== null) await liveStream.catch(() => undefined)
+  }
+
   try {
     if (options.cassette !== undefined) {
       handle.ctx.llm.loadCassette(resolve(options.cassette))
     }
     if (options.beforeStart) await options.beforeStart(handle.ctx)
+    const liveProfile = resolved.profile === 'live' || handle.ctx.policy.get()?.seams.source === 'live'
+    if (liveProfile) {
+      const source = new SourceLinux({
+        dataDir: resolved.dataDir,
+        ...(options.collectorBin !== undefined ? { binaryPath: options.collectorBin } : {}),
+        ...(options.fileCapture !== undefined ? { fileCapture: options.fileCapture } : {}),
+        ...(options.collectorPidNamespace !== undefined ? { pidNamespace: options.collectorPidNamespace } : {}),
+        ...(options.collectorHost !== undefined ? { host: options.collectorHost } : {}),
+        ...(options.liveSourceOptions ?? {}),
+      })
+      liveSource = source
+      handle.ctx.sources.registerSource(source)
+      await source.start()
+      const policyNow = handle.ctx.policy.get()
+      liveStream = handle.ctx.sources
+        .ingestSource(source, {
+          profile: 'live',
+          ...(policyNow?.mode !== undefined ? { mode: policyNow.mode } : {}),
+          ...(policyNow?.response_mode !== undefined ? { responseMode: policyNow.response_mode } : {}),
+          ...(options.record !== undefined ? { record: options.record } : {}),
+        })
+        .then(() => null)
+        .catch(() => null)
+    }
   } catch (error) {
+    await stopLive()
     await handle.dispose().catch(() => undefined)
     throw error
   }
@@ -210,6 +257,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
         } catch {
           // ignore
         }
+        await stopLive()
         const deadline = Date.now() + grace
         while (Date.now() < deadline) {
           try {
@@ -238,6 +286,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     await control.start()
   } catch (error) {
     control.setShutdownHandler(undefined)
+    await stopLive()
     await handle.dispose().catch(() => undefined)
     resolveStopped()
     throw error

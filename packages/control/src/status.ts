@@ -17,7 +17,7 @@ import { BUILTIN_TOOL_DEFINITIONS, type ToolDescriptor } from '@antibody/tools'
 import type {} from '@antibody/cases'
 import type {} from '@antibody/llm'
 import type {} from '@antibody/memory'
-import type {} from '@antibody/source'
+import { probeCollectorCapabilities } from '@antibody/source'
 import type {} from '@antibody/store'
 import type {} from '@antibody/triage'
 import { readHealthFile } from './uds.js'
@@ -112,7 +112,13 @@ export async function collectStatusReport(ctx: Context, agent: AgentIdentity): P
     last_event_at: entry.last_event_at,
   }))
   if (sources.length === 0) {
-    sources.push(profilePlaceholderSource(policy?.profile ?? 'replay', dbEventsTotal, lastEventAt))
+    const profile = policy?.profile ?? 'replay'
+    if (profile === 'live') {
+      const probe = probeCollectorCapabilities({ dataDir })
+      for (const entry of probe.sources) sources.push({ ...entry })
+    } else {
+      sources.push(profilePlaceholderSource(profile, dbEventsTotal, lastEventAt))
+    }
   }
 
   const llmStatus = ctx.llm.status()
@@ -396,13 +402,21 @@ export function offlineStatusReport(options: { dataDir?: string; profile?: strin
     }
   }
 
-  const sources = [profilePlaceholderSource(profile, eventsTotal, lastEventAt)]
+  let sources: StatusReport['sources']
+  if (profile === 'live') {
+    sources = probeCollectorCapabilities({ dataDir }).sources.map((entry) => ({ ...entry }))
+  } else {
+    sources = [profilePlaceholderSource(profile, eventsTotal, lastEventAt)]
+  }
   const degradedReasons: string[] = []
   if (!storeDescription.ok || storeDescription.schema_version !== LATEST_SCHEMA_VERSION) {
     degradedReasons.push(`store:${storeDescription.ok ? 'available' : 'unavailable'}:schema_version=${storeDescription.schema_version}`)
   }
-  if (profile === 'live' && sources[0]!.state === 'unavailable') {
-    degradedReasons.push(`source:live:unavailable:${sources[0]!.reason ?? 'unavailable'}`)
+  for (const source of sources) {
+    if (source.state === 'degraded' || source.state === 'unavailable') {
+      const reason = `source:${source.name}:${source.state}${source.reason ? `:${source.reason}` : ''}`
+      if (!degradedReasons.includes(reason)) degradedReasons.push(reason)
+    }
   }
   if (policyInfo?.last_error) degradedReasons.push(`policy:${policyInfo.last_error}`)
 

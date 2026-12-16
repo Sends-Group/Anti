@@ -27,6 +27,8 @@ import {
   baselineList,
   baselineShow,
   buildDoctorFromStatus,
+  captureLiveTrace,
+  collectorProbe,
   controlRequest,
   createProfileContext,
   feedbackMark,
@@ -816,8 +818,9 @@ export function createProgram(): Command {
     .description('check agent/status.v1 health or offline store (--strict exits 2 when degraded)')
     .option('--data-dir <dir>', 'data directory')
     .option('--profile <profile>', 'profile to check offline (live|replay|test, default replay)')
+    .option('--collector-bin <file>', 'live profile: explicit collector helper path for capability probing')
     .option('--strict', 'exit with code 2 when any check is degraded/unavailable')
-    .action(async (options: { dataDir?: string; profile?: string; strict?: boolean }) => {
+    .action(async (options: { dataDir?: string; profile?: string; strict?: boolean; collectorBin?: string }) => {
       try {
         const remote = await agentOrNull('doctor', {}, options.dataDir)
         if (remote !== null) {
@@ -829,6 +832,7 @@ export function createProgram(): Command {
         const result = runDoctor({
           ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
           ...(options.profile !== undefined ? { profile: options.profile } : {}),
+          ...(options.collectorBin !== undefined ? { collectorBin: options.collectorBin } : {}),
           strict: options.strict === true,
         })
         printJson(result)
@@ -885,6 +889,10 @@ export function createProgram(): Command {
     .option('--confirm', 'explicitly confirm block response mode (alias: --confirm-block)')
     .option('--confirm-block', 'explicitly confirm block response mode')
     .option('--cassette <file>', 'load an offline antibody.cassette.v1 file into the cassette adapter')
+    .option('--record <file>', 'live profile: record ingested events as a replayable antibody.trace.v1 file')
+    .option('--collector-bin <file>', 'live profile: explicit collector helper path (default <data-dir>/bin/collector-linux)')
+    .option('--file-capture <mode>', 'live profile: collector file filter: default | all (metadata only)')
+    .option('--pid-ns <dev:ino>', 'live profile: target PID namespace (dev:ino) passed to the collector helper')
     .action(
       async (options: {
         profile?: string
@@ -895,8 +903,17 @@ export function createProgram(): Command {
         confirm?: boolean
         confirmBlock?: boolean
         cassette?: string
+        record?: string
+        collectorBin?: string
+        fileCapture?: string
+        pidNs?: string
       }) => {
         try {
+          if (options.fileCapture !== undefined && options.fileCapture !== 'default' && options.fileCapture !== 'all') {
+            throw new AntibodyError('E_CONFIG_INVALID', 'file-capture must be default or all', {
+              file_capture: options.fileCapture,
+            })
+          }
           const runtime = await startAgentRuntime({
             ...(options.profile !== undefined ? { profile: options.profile } : {}),
             ...(options.config !== undefined ? { config: options.config } : {}),
@@ -905,6 +922,10 @@ export function createProgram(): Command {
             ...(options.responseMode !== undefined ? { responseMode: options.responseMode } : {}),
             ...(options.confirm === true || options.confirmBlock === true ? { confirmBlock: true } : {}),
             ...(options.cassette !== undefined ? { cassette: options.cassette } : {}),
+            ...(options.record !== undefined ? { record: options.record } : {}),
+            ...(options.collectorBin !== undefined ? { collectorBin: options.collectorBin } : {}),
+            ...(options.fileCapture !== undefined ? { fileCapture: options.fileCapture as 'default' | 'all' } : {}),
+            ...(options.pidNs !== undefined ? { collectorPidNamespace: options.pidNs } : {}),
           })
           printJson({
             ok: true,
@@ -914,6 +935,7 @@ export function createProgram(): Command {
             data_dir: runtime.dataDir,
             socket_path: runtime.socketPath,
             health_path: runtime.healthPath,
+            ...(options.record !== undefined ? { record: resolve(options.record) } : {}),
           })
           let stopping = false
           const shutdown = () => {
@@ -948,6 +970,80 @@ export function createProgram(): Command {
         fail(error)
       }
     })
+
+  // -------------------------------------------------------------------------
+  // collector diagnostics + bounded live capture (N10)
+  // -------------------------------------------------------------------------
+  const collector = program
+    .command('collector')
+    .description('Linux live collector sidecar diagnostics (probe) and bounded trace capture')
+
+  collector
+    .command('probe')
+    .description('probe platform/helper/BTF/kernel/capabilities and print per-source states + reasons')
+    .option('--data-dir <dir>', 'data directory (default ~/.local/share/antibody or $ANTIBODY_DATA_DIR)')
+    .option('--collector-bin <file>', 'explicit collector helper path')
+    .option('--json', 'output JSON (the default machine-readable output)')
+    .action((options: { dataDir?: string; collectorBin?: string }) => {
+      try {
+        const probe = collectorProbe({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.collectorBin !== undefined ? { binaryPath: options.collectorBin } : {}),
+        })
+        printJson({ ok: true, degraded: !probe.eligible, ...probe })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  collector
+    .command('capture')
+    .description('run source-linux for a bounded duration and record a replayable trace (metadata only)')
+    .requiredOption('--record <file>', 'output trace file (antibody.trace.v1 NDJSON, replayable via `antibody replay`)')
+    .option('--duration-ms <ms>', 'capture duration in milliseconds (default 3000)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--ephemeral', 'use a temporary data directory that is removed after the run')
+    .option('--collector-bin <file>', 'explicit collector helper path')
+    .option('--file-capture <mode>', 'file metadata filter: default | all')
+    .option('--pid-ns <dev:ino>', 'target PID namespace (dev:ino) passed to the collector helper')
+    .option('--host <host>', 'host label passed to the collector helper')
+    .option('--mode <mode>', 'case mode while capturing: learn | detect (default detect)')
+    .action(
+      async (options: {
+        record: string
+        durationMs?: string
+        dataDir?: string
+        ephemeral?: boolean
+        collectorBin?: string
+        fileCapture?: string
+        pidNs?: string
+        host?: string
+        mode?: string
+      }) => {
+        try {
+          const duration = parseIntOption(options.durationMs, 'duration-ms', 0, 3600000)
+          if (options.fileCapture !== undefined && options.fileCapture !== 'default' && options.fileCapture !== 'all') {
+            throw new AntibodyError('E_CONFIG_INVALID', 'file-capture must be default or all', {
+              file_capture: options.fileCapture,
+            })
+          }
+          const result = await captureLiveTrace({
+            record: options.record,
+            ...(duration !== undefined ? { durationMs: duration } : {}),
+            ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+            ...(options.ephemeral === true ? { ephemeral: true } : {}),
+            ...(options.collectorBin !== undefined ? { binaryPath: options.collectorBin } : {}),
+            ...(options.fileCapture !== undefined ? { fileCapture: options.fileCapture as 'default' | 'all' } : {}),
+            ...(options.pidNs !== undefined ? { pidNamespace: options.pidNs } : {}),
+            ...(options.host !== undefined ? { host: options.host } : {}),
+            ...(options.mode !== undefined ? { mode: options.mode } : {}),
+          })
+          printJson({ ok: true, ...result })
+        } catch (error) {
+          fail(error)
+        }
+      },
+    )
 
   // -------------------------------------------------------------------------
   // status (status.v1 via UDS or offline DB/health.json)
@@ -1309,6 +1405,7 @@ export function createProgram(): Command {
       'mode/response-mode/policy/config reload write commands require the running agent (E_NO_AGENT otherwise); block requires --confirm.',
       'config reload validates policy/tools/prompts atomically; invalid packages keep the old snapshot, set last_error and log a rejected config_event.',
       'prompts list, tools list, analyses list|show query current config/DB; UDS routes hot feedback/baseline activation when an agent is running.',
+      'collector probe reports live collector eligibility and per-source states/reasons; agent run --profile live --record <trace> records a replayable trace; collector capture is a bounded live capture.',
     ].join('\n'),
   )
 

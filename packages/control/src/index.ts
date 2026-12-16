@@ -95,4 +95,11 @@ export type {
   UdsServerOptions,
 } from './uds.js'
 export { startAgentRuntime, resolveAgentPolicy } from './runtime.js'
+export { collectorProbe, captureLiveTrace, probeCollectorForDataDir } from './collector.js'
+export type {
+  CollectorProbeRequest,
+  CollectorCaptureRequest,
+  CollectorCaptureResult,
+  CollectorDoctorProbe,
+} from './collector.js'
 export type { AgentRuntime, AgentRuntimeOptions, ResolvedAgentPolicy } from './runtime.js'
