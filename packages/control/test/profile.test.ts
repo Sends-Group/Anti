@@ -42,14 +42,8 @@ describe('Cordis root Context + profiles', () => {
             ({ live: 'openai-compatible', replay: 'cassette', test: 'scripted' } as const)[profile],
           )
           expect(ctx.tools.allowlist()).toEqual(FIXED_TOOL_ALLOWLIST)
-          expect(ctx.tools.registered()).toEqual([
-            'get_case',
-            'query_events',
-            'get_process_tree',
-            'get_file_metadata',
-            'get_network_summary',
-            'get_baseline',
-          ])
+          expect(ctx.tools.registered()).toEqual([...FIXED_TOOL_ALLOWLIST])
+          expect(ctx.tools.registered()).toContain('search_memory')
           expect(ctx.llm.status().tools_version).toBe(ctx.tools.toolsVersion())
           expect(ctx.memory).toBeDefined()
           expect(ctx.triage).toBeDefined()

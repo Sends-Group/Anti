@@ -52,3 +52,13 @@ export type {
   AlertExportRequest,
   AlertExportResult,
 } from './alerts.js'
+
+export { feedbackMark, listMemory, revokeMemory } from './memory.js'
+export type {
+  FeedbackMarkRequest,
+  FeedbackMarkCliResult,
+  MemoryListRequest,
+  MemoryListCliResult,
+  MemoryRevokeRequest,
+  MemoryRevokeCliResult,
+} from './memory.js'

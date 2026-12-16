@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest'
+import { Context, type Fiber } from 'cordis'
 import {
   AntibodyError,
   FIXED_TOOL_ALLOWLIST,
   canonicalJson,
   sha256Hex,
+  validatePolicy,
   type AntibodyCase,
   type AntibodyEvent,
   type ToolCallRequest,
 } from '@antibody/core'
 import { createProfileContext, type ProfileContext } from '@antibody/control'
-import { loadTraceFile } from '@antibody/source'
+import { StoreService } from '@antibody/store'
+import { PolicyService } from '@antibody/policy'
+import { SourcesService, loadTraceFile } from '@antibody/source'
+import { CasesService } from '@antibody/cases'
+import { LlmService } from '@antibody/llm'
+import { ToolsService } from '@antibody/tools'
 import { createTempDataDir, fixturePath, readFixtureJson } from '@antibody/testkit'
 import {
   BUILTIN_TOOL_NAMES,
@@ -47,14 +54,56 @@ interface AttackFixture {
   ): Promise<ToolResult>
 }
 
+/** Tools-only Cordis context (no MemoryService) so `search_memory` stays unregistered for pre-N8 guard tests. */
+async function createNoMemoryContext(
+  policyRaw: Record<string, unknown>,
+  dataDir: string,
+): Promise<{ ctx: Context; dispose(): Promise<void> }> {
+  const ctx = new Context()
+  const fibers: Fiber[] = []
+  const add = async (service: unknown, config?: unknown): Promise<void> => {
+    const fiber = ctx.use(service as never, config as never)
+    fibers.push(fiber)
+    await fiber
+  }
+  try {
+    await add(StoreService, { dataDir })
+    await add(PolicyService, validatePolicy({ ...policyRaw, profile: 'replay' }))
+    await add(SourcesService)
+    await add(CasesService)
+    await add(LlmService)
+    await add(ToolsService)
+  } catch (error) {
+    for (const fiber of [...fibers].reverse()) await fiber.dispose().catch(() => undefined)
+    throw error
+  }
+  return {
+    ctx,
+    async dispose() {
+      for (const fiber of [...fibers].reverse()) await fiber.dispose()
+      fibers.length = 0
+    },
+  }
+}
+
 async function withAttackContext<T>(
   fn: (fixture: AttackFixture) => Promise<T>,
   policyOverrides: Record<string, unknown> = {},
+  includeMemory = true,
 ): Promise<T> {
   const dir = createTempDataDir()
   const raw = readFixtureJson<Record<string, any>>('configs', 'policy.replay.json')
   const policy = { ...raw, ...policyOverrides, data_dir: dir.path }
-  const handle = await createProfileContext('replay', { policy, dataDir: dir.path })
+  let handle: ProfileContext
+  let dispose: () => Promise<void>
+  if (includeMemory) {
+    handle = await createProfileContext('replay', { policy, dataDir: dir.path })
+    dispose = () => handle.dispose()
+  } else {
+    const noMemory = await createNoMemoryContext(policy, dir.path)
+    handle = { ctx: noMemory.ctx } as unknown as ProfileContext
+    dispose = noMemory.dispose
+  }
   try {
     const clean = loadTraceFile(cleanPath)
     await handle.ctx.sources.ingestTrace(cleanPath, { mode: 'learn' })
@@ -97,7 +146,7 @@ async function withAttackContext<T>(
 
     return await fn({ handle, caseRecord, runId, call, invoke })
   } finally {
-    await handle.dispose().catch(() => undefined)
+    await dispose().catch(() => undefined)
     dir.cleanup()
   }
 }
@@ -107,15 +156,16 @@ function parseContent<T = any>(content: string): T {
 }
 
 describe('fixed read-only tool registry and schemas (N5)', () => {
-  it('registers the six built-in tools (search_memory is reserved for N8) and exposes deterministic model schemas', async () => {
+  it('registers the six built-in tools plus memory search_memory (N8) and exposes deterministic model schemas', async () => {
     await withAttackContext(async ({ handle }) => {
       const { ctx } = handle
       expect(ctx.tools.allowlist()).toEqual(FIXED_TOOL_ALLOWLIST)
-      expect(ctx.tools.registered()).toEqual([...BUILTIN_TOOL_NAMES])
-      expect(ctx.tools.registered()).not.toContain('search_memory')
+      expect(BUILTIN_TOOL_NAMES).toHaveLength(6)
+      expect(ctx.tools.registered()).toEqual([...FIXED_TOOL_ALLOWLIST])
+      expect(ctx.tools.registered()).toContain('search_memory')
 
       const schemas = ctx.tools.modelSchemas('triage')
-      expect(schemas.map((schema) => schema.name)).toEqual([...BUILTIN_TOOL_NAMES])
+      expect(schemas.map((schema) => schema.name)).toEqual([...FIXED_TOOL_ALLOWLIST])
       for (const schema of schemas) {
         const definition = ctx.tools.getTool(schema.name)!
         expect(schema.description).toBe(definition.description)
@@ -194,7 +244,7 @@ describe('fixed read-only tool registry and schemas (N5)', () => {
         }),
       )
       expect(registerError.code).toBe('E_CONFIG_INVALID')
-      expect(handle.ctx.tools.registered()).toEqual([...BUILTIN_TOOL_NAMES])
+      expect(handle.ctx.tools.registered()).toEqual([...FIXED_TOOL_ALLOWLIST])
     })
   })
 })
@@ -684,7 +734,7 @@ describe('pipeline guards, denials, timeouts, truncation and audit (N5)', () => 
         redacted: false,
       })
       expect((auditRow.usage as any).result_bytes).toBe(ok.bytes)
-    })
+    }, {}, false)
   })
 
   it('enforces timeouts with E_TOOL_TIMEOUT and audits the outcome', async () => {
@@ -720,7 +770,7 @@ describe('pipeline guards, denials, timeouts, truncation and audit (N5)', () => 
       } finally {
         dispose()
       }
-    })
+    }, {}, false)
   })
 
   it('bounds oversized results (truncated valid JSON envelope) and audits result size/truncation', async () => {
@@ -901,7 +951,7 @@ describe('pipeline guards, denials, timeouts, truncation and audit (N5)', () => 
       expect(ctx.tools.registered()).toEqual([...BUILTIN_TOOL_NAMES])
       expect(ctx.tools.toolsVersion()).toBe(baseVersion)
       expect(ctx.llm.status().tools_version).toBe(baseVersion)
-    })
+    }, {}, false)
   })
 
   it('validates the model-facing schemas and runtime validation consistently', async () => {

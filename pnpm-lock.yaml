@@ -126,6 +126,12 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/store':
+        specifier: workspace:*
+        version: link:../store
+      '@antibody/tools':
+        specifier: workspace:*
+        version: link:../tools
       cordis:
         specifier: 4.0.0-rc.15
         version: 4.0.0-rc.15

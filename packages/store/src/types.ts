@@ -243,6 +243,8 @@ export interface Store {
   insertMemoryItem(row: MemoryItemRow): void
   getMemoryItem(id: string): MemoryItemRow | null
   updateMemoryItemActive(id: string, active: boolean): void
+  /** Revoke one memory item (active=false) and record the new memory generation for audit (N8). */
+  revokeMemoryItem(id: string, generation: number): void
   listMemoryItems(active?: boolean, limit?: number): MemoryItemRow[]
 
   insertResponseAction(row: ResponseActionRow): void

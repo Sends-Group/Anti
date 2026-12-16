@@ -24,11 +24,14 @@ import {
   baselineList,
   baselineShow,
   createProfileContext,
+  feedbackMark,
   getCase,
   getEvent,
   listCases,
   listEvents,
+  listMemory,
   replayTrace,
+  revokeMemory,
   runDoctor,
   type ProfileContext,
 } from '@antibody/control'
@@ -576,6 +579,83 @@ export function createProgram(): Command {
     })
 
   // -------------------------------------------------------------------------
+  // feedback (N8): human feedback transaction -> suppression + precedent
+  // -------------------------------------------------------------------------
+  const feedback = program
+    .command('feedback')
+    .description('record explicit human feedback for an alert (false_positive|confirmed)')
+
+  feedback
+    .command('mark <alert_id>')
+    .description('mark an alert false_positive (writes suppression + precedent) or confirmed (precedent only); idempotent')
+    .requiredOption('--verdict <verdict>', 'feedback verdict: false_positive or confirmed')
+    .option('--note <note>', 'optional human note (redacted, stored with the feedback)')
+    .option('--json', 'output JSON (the default machine-readable output)')
+    .option('--data-dir <dir>', 'data directory')
+    .action(
+      (alertId: string, options: { verdict: string; note?: string; dataDir?: string }) => {
+        try {
+          const result = feedbackMark({
+            alertId,
+            verdict: options.verdict,
+            ...(options.note !== undefined ? { note: options.note } : {}),
+            ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          })
+          printJson({ ok: true, ...result })
+        } catch (error) {
+          fail(error)
+        }
+      },
+    )
+
+  // -------------------------------------------------------------------------
+  // memory (N8): audit list + human-only revocation
+  // -------------------------------------------------------------------------
+  const memory = program
+    .command('memory')
+    .description('inspect and revoke human-authored long-term memory items (suppression/precedent/lesson)')
+
+  memory
+    .command('list')
+    .description('list memory items with audit fields (actor/source_feedback_id/generation)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--type <type>', 'filter by memory type (suppression|allowlist|precedent|lesson)')
+    .option('--active', 'only show active memory items')
+    .option('--json', 'output JSON (the default machine-readable output)')
+    .option('--limit <n>', 'max items to return (1-1000, default 200)')
+    .action((options: { dataDir?: string; type?: string; active?: boolean; limit?: string }) => {
+      try {
+        const limit = parseIntOption(options.limit, 'limit', 1, 1000)
+        const result = listMemory({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.type !== undefined ? { type: options.type } : {}),
+          ...(options.active === true ? { active: true } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  memory
+    .command('revoke <memory_id>')
+    .description('revoke a memory item (sets active=false, bumps generation, keeps the row for audit)')
+    .option('--json', 'output JSON (the default machine-readable output)')
+    .option('--data-dir <dir>', 'data directory')
+    .action((memoryId: string, options: { dataDir?: string }) => {
+      try {
+        const result = revokeMemory({
+          memoryId,
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  // -------------------------------------------------------------------------
   // events (read-only queries, N2)
   // -------------------------------------------------------------------------
   const events = program.command('events').description('query ingested events (read-only; no agent required)')
@@ -706,6 +786,8 @@ export function createProgram(): Command {
       'Replay response actions default to the simulated executor; --replay-actions=os explicitly enables guarded OS block actions.',
       'Replay ingests events and, in detect mode, builds queued candidate Cases (learn mode builds none).',
       'Baselines are learned from clean traces and hot-activated with a monotonically increasing generation.',
+      'feedback mark false_positive writes an active suppression + precedent transaction; confirmed writes a precedent only (never suppresses).',
+      'Memory items are written only by explicit human feedback/CLI/UDS; memory revoke keeps the row for audit and bumps generation.',
     ].join('\n'),
   )
 

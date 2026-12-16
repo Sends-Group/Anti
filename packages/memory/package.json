@@ -2,7 +2,7 @@
   "name": "@antibody/memory",
   "version": "0.1.0",
   "private": true,
-  "description": "Cordis `ctx.memory` service skeleton (feedback/suppression/precedent in N8)",
+  "description": "Cordis `ctx.memory` service: feedback transaction, suppression/precedent memory, search_memory tool and anti-poisoning (N8)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@antibody/core": "workspace:*",
+    "@antibody/store": "workspace:*",
+    "@antibody/tools": "workspace:*",
     "cordis": "4.0.0-rc.15"
   }
 }

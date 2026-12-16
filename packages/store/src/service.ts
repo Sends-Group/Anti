@@ -215,6 +215,10 @@ export class StoreService extends Service implements Store {
     this.db.updateMemoryItemActive(id, active)
   }
 
+  revokeMemoryItem(id: string, generation: number): void {
+    this.db.revokeMemoryItem(id, generation)
+  }
+
   listMemoryItems(active?: boolean, limit?: number): MemoryItemRow[] {
     return this.db.listMemoryItems(active, limit)
   }
