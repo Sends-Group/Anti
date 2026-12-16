@@ -1,28 +1,33 @@
-import { Service, type Context } from 'cordis'
-import type { LlmAdapter } from '@antibody/core'
-
-declare module 'cordis' {
-  interface Context {
-    llm: LlmService
-  }
-}
-
-/**
- * `ctx.llm` service skeleton (architecture §3.2 / §5.1). A single active adapter
- * is resolved from policy seams: `openai-compatible` (live / explicit replay),
- * `cassette` or `scripted` test doubles. Adapter implementations land in N4 and
- * are installed as reversible Cordis effects.
- */
-export class LlmService extends Service {
-  static inject = ['policy']
-
-  constructor(ctx: Context) {
-    super(ctx, 'llm')
-  }
-
-  activeAdapter(): LlmAdapter | null {
-    return null
-  }
-}
-
-export default LlmService
+export {
+  LlmService,
+  DEFAULT_TOOLS_VERSION,
+  DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+  DEFAULT_CIRCUIT_COOLDOWN_MS,
+  type LlmServiceOptions,
+  type LlmStatusSnapshot,
+  type LlmDoctorReport,
+  type CassetteRecordingHandle,
+} from './service.js'
+export { LlmService as default } from './service.js'
+export {
+  OpenAiCompatibleAdapter,
+  type OpenAiCompatibleConfig,
+} from './openai.js'
+export {
+  CassetteAdapter,
+  CassetteRecorder,
+  parseCassette,
+  loadCassette,
+  type CassetteAdapterOptions,
+  type CassetteStats,
+  type CassetteRecordingMeta,
+  type CassetteRecorderOptions,
+} from './cassette.js'
+export {
+  validateModelEndpoint,
+  redactOutboundText,
+  redactChatRequest,
+  canonicalRequestForHash,
+  computeRequestHash,
+  type ValidatedEndpoint,
+} from './request.js'

@@ -4,11 +4,17 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context, type Fiber } from 'cordis'
 
+export {
+  ScriptedAdapter,
+  createScriptedAdapter,
+  type ScriptedAdapterOptions,
+  type ScriptedStep,
+} from './scripted.js'
+
 /**
  * Minimal Cordis test harness: each test gets its own root Context and tracks
  * every fiber it starts so teardown disposes in reverse registration order.
- * Later issues extend this package with `scripted` LLM responses and testkit
- * fake sources; N1 keeps it dependency-free.
+ * Later issues extend this package with testkit fake sources.
  */
 export class TestContext {
   readonly ctx: Context = new Context()

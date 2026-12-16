@@ -2,7 +2,7 @@
   "name": "@antibody/llm",
   "version": "0.1.0",
   "private": true,
-  "description": "Cordis `ctx.llm` service seam skeleton (openai-compatible/cassette/scripted adapters in N4)",
+  "description": "Cordis `ctx.llm` seam: single OpenAI-compatible adapter, cassette replay/recording, metering/health",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +17,11 @@
   },
   "dependencies": {
     "@antibody/core": "workspace:*",
+    "@antibody/policy": "workspace:*",
+    "@antibody/testkit": "workspace:*",
     "cordis": "4.0.0-rc.15"
+  },
+  "devDependencies": {
+    "@antibody/store": "workspace:*"
   }
 }

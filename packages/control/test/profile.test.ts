@@ -38,7 +38,9 @@ describe('Cordis root Context + profiles', () => {
           expect(ctx.policy.getLastError()).toBeNull()
           expect(ctx.sources.listHealth()).toEqual([])
           expect(ctx.cases.pendingCount()).toBe(0)
-          expect(ctx.llm.activeAdapter()).toBeNull()
+          expect(ctx.llm.activeAdapter()?.name ?? null).toBe(
+            ({ live: 'openai-compatible', replay: 'cassette', test: 'scripted' } as const)[profile],
+          )
           expect(ctx.tools.allowlist()).toEqual(FIXED_TOOL_ALLOWLIST)
           expect(ctx.tools.registered()).toEqual([])
           expect(ctx.memory).toBeDefined()

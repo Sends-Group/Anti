@@ -44,6 +44,9 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/llm':
+        specifier: workspace:*
+        version: link:../llm
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -98,9 +101,19 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@antibody/testkit':
+        specifier: workspace:*
+        version: link:../testkit
       cordis:
         specifier: 4.0.0-rc.15
         version: 4.0.0-rc.15
+    devDependencies:
+      '@antibody/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/memory:
     dependencies:

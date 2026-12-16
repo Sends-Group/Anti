@@ -18,6 +18,7 @@
   "dependencies": {
     "@antibody/control": "workspace:*",
     "@antibody/core": "workspace:*",
+    "@antibody/llm": "workspace:*",
     "commander": "15.1.0"
   },
   "bin": {
