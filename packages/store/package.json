@@ -2,7 +2,7 @@
   "name": "@antibody/store",
   "version": "0.1.0",
   "private": true,
-  "description": "Cordis `ctx.store` service seam skeleton (SQLite implementation lands in N2)",
+  "description": "Cordis `ctx.store` seam + SQLite (node:sqlite, WAL, migrations, single writer, events queries)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

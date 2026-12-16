@@ -9,8 +9,9 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
 
 - Architecture SSOT: workspace doc *Antibody V1 架构设计：AI 驱动、Cordis 插件化与 MVP 契约* (v2, rev 3)
 - Requirements SSOT: workspace doc *Antibody V1 需求分析* (v2, rev 2)
-- This repository is at **N1 (SEND-15)**: monorepo/Cordis skeleton, all `v1` contract schemas,
-  fixtures, generic prompt, offline CI and test baseline.
+- This repository is at **N2 (SEND-16)**: on top of the N1 skeleton (SEND-15), it ships the
+  SQLite store, Normalizer, trace replay/recording (`--record`), ingest-only `replay`, read-only
+  `events` queries and the `doctor` skeleton.
 
 ## What N1 ships
 
@@ -30,13 +31,34 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   collector messages and reference profile configs. Every fixture validates against both JSON
   Schema and zod.
 - `prompts/triage-v1.md` — generic system prompt containing no fixture-specific sample strings.
-- CLI skeleton: `antibody --help`, `antibody profile list`, `antibody profile validate <profile>
-  --config <file>`.
+- CLI: `antibody --help`, `antibody profile list`, `antibody profile validate <profile>
+  --config <file>`, plus the N2 commands `antibody replay`, `antibody events list|show` and
+  `antibody doctor`.
 - Offline CI (`pnpm build && pnpm test`) with zero external network access and no API key.
 
-Not yet implemented (owned by N2–N10): SQLite store, replay/normalizer, baseline/signals/cases,
-LLM adapters, tool pipeline, triage loop, alert/response executors, feedback/memory, UDS daemon,
-Linux collector sidecar.
+## What N2 ships (SEND-16)
+
+- **`ctx.store` + SQLite (`@antibody/store`)**: `node:sqlite` driver (no new native dependency),
+  WAL mode, versioned `schema_migrations` and all v1 tables (`events`, `cases`, `analyses`,
+  `llm_steps`, `alerts`, `feedback`, `memory_items`, `response_actions`, `baselines`,
+  `config_events`, `runs`), single-writer guard (`E_DB_BUSY`), read-only WAL readers, event
+  retention (`pruneEvents`), and filtered event queries (trace/kind/pid/source/time range,
+  order, paging).
+- **Normalizer (`@antibody/source`)**: `antibody.event.v1` validation, deterministic replay
+  `event_id` completion (`ev_<sha256(trace_id)[:8]>_<seq:08d>`), ULIDs for live/test, trace
+  metadata fill, relative path normalization against `cwd`, sensitive flag/`KEY=VALUE` redaction
+  at ingest, unknown fields (including file content) dropped.
+- **`source-replay` + `TraceWriter`**: whole-file trace validation before any write
+  (`E_TRACE_INVALID` / `E_SCHEMA_UNSUPPORTED` / `E_TRACE_NOT_FOUND`), non-decreasing `ts`,
+  duplicate `seq`/trace-id mismatch rejection, EOF batching, `event/ingested` publication;
+  `--record <trace>` writes a redacted `antibody.trace.v1` file directly consumable by replay.
+- **CLI**: `antibody replay <trace> [--data-dir <dir>] [--ephemeral] [--record <file>]`,
+  `antibody events list [--trace-id|--kind|--pid|--source|--from|--to|--order|--limit|--offset]`,
+  `antibody events show <event_id>`, and `antibody doctor [--profile <p>] [--strict]` (exits 2
+  when degraded). Replay is **ingest-only** in N2; triage/response wiring lands in N6–N9.
+
+Not yet implemented (owned by N3–N10): baseline/signals/cases, LLM adapters, tool pipeline,
+triage loop, alert/response executors, feedback/memory, UDS daemon, Linux collector sidecar.
 
 ## Layout
 
@@ -59,6 +81,9 @@ pnpm build                       # tsc -b across workspace packages
 pnpm test                        # vitest: contracts, fixtures, profiles, Cordis lifecycle, CLI
 node packages/cli/dist/bin.js --help
 node packages/cli/dist/bin.js profile validate replay --config fixtures/configs/policy.replay.json
+node packages/cli/dist/bin.js replay fixtures/traces/attack.trace.ndjson --data-dir /tmp/antibody-demo
+node packages/cli/dist/bin.js events list --data-dir /tmp/antibody-demo --kind file.access
+node packages/cli/dist/bin.js doctor --data-dir /tmp/antibody-demo --strict
 ```
 
 Tests never open a network connection and never read API keys; the model/network seams are pure

@@ -92,10 +92,16 @@ export async function createProfileContext(
 
   const ctx = new Context()
   const fibers: Fiber[] = []
+  const storeConfig = { dataDir: policy.data_dir }
 
   try {
     for (const plugin of PROFILE_PLUGINS) {
-      const fiber = plugin === PolicyService ? ctx.use(plugin, policy) : ctx.use(plugin)
+      const fiber =
+        plugin === PolicyService
+          ? ctx.use(plugin, policy)
+          : plugin === StoreService
+            ? ctx.use(plugin, storeConfig)
+            : ctx.use(plugin)
       fibers.push(fiber)
       await fiber
     }

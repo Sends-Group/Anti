@@ -22,29 +22,34 @@ describe('Cordis root Context + profiles', () => {
   it('boots the full service skeleton graph for live/replay/test with profile seams', async () => {
     for (const profile of PROFILES) {
       const raw = readFixtureJson<Record<string, unknown>>('configs', `policy.${profile}.json`)
-      const handle = await createProfileContext(profile, { policy: raw })
+      const dir = createTempDataDir()
       try {
-        expect(handle.profile).toBe(profile)
-        expect(handle.policy.profile).toBe(profile)
-        expect(handle.policy.seams).toEqual(PROFILE_PRESETS[profile].seams)
+        const handle = await createProfileContext(profile, { policy: raw, dataDir: dir.path })
+        try {
+          expect(handle.profile).toBe(profile)
+          expect(handle.policy.profile).toBe(profile)
+          expect(handle.policy.seams).toEqual(PROFILE_PRESETS[profile].seams)
 
-        const { ctx } = handle
-        expect(ctx.store).toBeInstanceOf(StoreService)
-        expect(ctx.store.describe()).toEqual({ driver: 'skeleton', ready: false })
-        expect(ctx.policy).toBeInstanceOf(PolicyService)
-        expect(ctx.policy.get()).toEqual(handle.policy)
-        expect(ctx.policy.getLastError()).toBeNull()
-        expect(ctx.sources.listHealth()).toEqual([])
-        expect(ctx.cases.pendingCount()).toBe(0)
-        expect(ctx.llm.activeAdapter()).toBeNull()
-        expect(ctx.tools.allowlist()).toEqual(FIXED_TOOL_ALLOWLIST)
-        expect(ctx.tools.registered()).toEqual([])
-        expect(ctx.memory).toBeDefined()
-        expect(ctx.triage).toBeDefined()
-        expect(ctx.response).toBeDefined()
-        expect(ctx.control).toBeDefined()
+          const { ctx } = handle
+          expect(ctx.store).toBeInstanceOf(StoreService)
+          expect(ctx.store.describe()).toMatchObject({ driver: 'sqlite', ok: true, schema_version: 1 })
+          expect(ctx.policy).toBeInstanceOf(PolicyService)
+          expect(ctx.policy.get()).toEqual(handle.policy)
+          expect(ctx.policy.getLastError()).toBeNull()
+          expect(ctx.sources.listHealth()).toEqual([])
+          expect(ctx.cases.pendingCount()).toBe(0)
+          expect(ctx.llm.activeAdapter()).toBeNull()
+          expect(ctx.tools.allowlist()).toEqual(FIXED_TOOL_ALLOWLIST)
+          expect(ctx.tools.registered()).toEqual([])
+          expect(ctx.memory).toBeDefined()
+          expect(ctx.triage).toBeDefined()
+          expect(ctx.response).toBeDefined()
+          expect(ctx.control).toBeDefined()
+        } finally {
+          await handle.dispose()
+        }
       } finally {
-        await handle.dispose()
+        dir.cleanup()
       }
     }
   })
@@ -92,7 +97,7 @@ describe('Cordis root Context + profiles', () => {
 
   it('validates PolicyService config through Standard Schema (Cordis Config) and keeps invalid fibers failed', async () => {
     const ctx = new Context()
-    const storeFiber = ctx.use(StoreService)
+    const storeFiber = ctx.use(StoreService, { dbPath: ':memory:' })
     await storeFiber
 
     const validFiber = ctx.use(PolicyService, { profile: 'replay' })
@@ -130,13 +135,18 @@ describe('Cordis root Context + profiles', () => {
   })
 
   it('disposes plugin fibers in reverse order without residue (idempotent teardown)', async () => {
-    const handle = await createProfileContext('test')
-    expect(handle.ctx.policy).toBeInstanceOf(PolicyService)
-    await handle.dispose()
-    // Service withdrawals are visible on the context after teardown.
-    expect((handle.ctx as unknown as Record<string, unknown>).policy).toBeUndefined()
-    expect((handle.ctx as unknown as Record<string, unknown>).store).toBeUndefined()
-    expect((handle.ctx as unknown as Record<string, unknown>).control).toBeUndefined()
-    await expect(handle.dispose()).resolves.toBeUndefined()
+    const dir = createTempDataDir()
+    try {
+      const handle = await createProfileContext('test', { dataDir: dir.path })
+      expect(handle.ctx.policy).toBeInstanceOf(PolicyService)
+      await handle.dispose()
+      // Service withdrawals are visible on the context after teardown.
+      expect((handle.ctx as unknown as Record<string, unknown>).policy).toBeUndefined()
+      expect((handle.ctx as unknown as Record<string, unknown>).store).toBeUndefined()
+      expect((handle.ctx as unknown as Record<string, unknown>).control).toBeUndefined()
+      await expect(handle.dispose()).resolves.toBeUndefined()
+    } finally {
+      dir.cleanup()
+    }
   })
 })
