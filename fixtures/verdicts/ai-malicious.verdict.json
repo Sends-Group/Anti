@@ -34,7 +34,7 @@
     "provider": "openai-compatible",
     "model": "antibody-triage",
     "prompt_version": "triage-v1",
-    "tools_version": "tools-c14a1d1ddfbe0e66"
+    "tools_version": "tools-c8cd332b6b919177"
   },
   "usage": {
     "prompt_tokens": 1200,
@@ -43,5 +43,5 @@
   },
   "latency_ms": 1840,
   "steps": 4,
-  "verdict_hash": "db95a2e7baf1d11ca8261dd3c2ef3fe86c6af13c14757ef5089498ebf5e5d64d"
+  "verdict_hash": "f5acea44693b239f25cf5e8386cd9e8b71d1e2a713ae832ba0884bdbece4d620"
 }

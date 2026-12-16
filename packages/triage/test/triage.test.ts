@@ -640,6 +640,7 @@ describe('Triage Agent: prompt, loop, verdict validation, fallback and audit (N6
         'get_file_metadata',
         'get_network_summary',
         'get_baseline',
+        'search_memory',
       ])
     } finally {
       await handle.dispose()
@@ -781,7 +782,7 @@ describe('Triage Agent: prompt, loop, verdict validation, fallback and audit (N6
         promptVersion: 'triage-v1',
         toolsVersion: handle.ctx.tools.toolsVersion(),
       })
-      expect(request.tools).toHaveLength(6)
+      expect(request.tools).toHaveLength(7)
       const system = request.messages[0]!.content ?? ''
       expect(system).toContain('Antibody Triage Agent')
       expect(system).toContain('Custom guidance')

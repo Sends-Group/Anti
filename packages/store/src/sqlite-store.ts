@@ -916,6 +916,15 @@ export class SqliteStore implements Store {
     this.run('UPDATE memory_items SET active = ? WHERE id = ?', active ? 1 : 0, id)
   }
 
+  revokeMemoryItem(id: string, generation: number): void {
+    if (!Number.isInteger(generation) || generation < 0) {
+      throw new AntibodyError('E_CONFIG_INVALID', 'memory generation must be a non-negative integer', {
+        generation,
+      })
+    }
+    this.run('UPDATE memory_items SET active = 0, generation = ? WHERE id = ?', generation, id)
+  }
+
   listMemoryItems(active?: boolean, limit = 200): MemoryItemRow[] {
     const rows =
       active === undefined

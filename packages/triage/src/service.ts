@@ -395,6 +395,10 @@ export class TriageService extends Service {
     for (;;) {
       if (this.disposed) break
       this.scheduleExistingQueued()
+      // Memory suppression hot effect: if an existing (already triaged) Case now
+      // matches an active suppression memory written by human feedback, record a
+      // deterministic memory_suppression verdict without any LLM call (N8/A6).
+      await this.recheckExistingSuppressions()
       if (this.active === 0 && this.pending.length === 0 && this.inFlight.size === 0) {
         const remaining = this.store.listCases('queued', 100_000)
         if (remaining.length === 0) break
@@ -443,6 +447,50 @@ export class TriageService extends Service {
   private formatError(error: unknown): string {
     if (isAntibodyError(error)) return `${error.code}: ${error.message}`
     return errorMessage(error)
+  }
+
+  // -------------------------------------------------------------------------
+  // Memory suppression re-evaluation for previously triaged Cases
+  // -------------------------------------------------------------------------
+
+  private async recheckExistingSuppressions(): Promise<void> {
+    if (this.disposed) return
+    const rows = this.store.listCases(undefined, 100_000)
+    for (const row of rows) {
+      if (this.disposed) return
+      if (row.status === 'queued' || row.status === 'triaging' || row.status === 'suppressed') continue
+      const parsedCase = caseSchema.safeParse(row.packet)
+      if (!parsedCase.success) continue
+      const caseRecord = parsedCase.data
+      const gate = await this.checkSuppression(caseRecord)
+      if (gate === null) continue
+      const startedAt = this.now()
+      const verdict = buildMemorySuppressionVerdict({
+        caseRecord,
+        memoryId: gate,
+        store: this.store,
+        latencyMs: this.now() - startedAt,
+      })
+      if (this.store.getAnalysis(verdict.analysis_id)) {
+        this.store.updateCaseStatus(caseRecord.case_id, 'suppressed', { suppressed_by: gate })
+        continue
+      }
+      this.persistVerdict(verdict, 'suppressed', {
+        prompt_version: null,
+        tools_version: null,
+        model: null,
+        extra: { suppressed_by: gate },
+      })
+      this.emitAgentStep({
+        case_id: caseRecord.case_id,
+        analysis_id: verdict.analysis_id,
+        run_id: caseRecord.run_id,
+        step: 0,
+        kind: 'memory_suppression',
+        status: 'suppressed',
+      })
+      await this.ctx.parallel('verdict/created', verdict)
+    }
   }
 
   // -------------------------------------------------------------------------
