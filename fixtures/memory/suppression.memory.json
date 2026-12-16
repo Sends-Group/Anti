@@ -1,0 +1,25 @@
+{
+  "schema": "antibody.memory.v1",
+  "id": "mem_0c57f8d04f6442fe",
+  "type": "suppression",
+  "scope": {
+    "exe": "/tmp/.cache/updater",
+    "exe_sha256": "aab2563af3e147a71dacc99839714f66c1510b11588ff0ece94f8668f1e6133b",
+    "signals": [
+      "SIG_WRITABLE_EXEC",
+      "SIG_SENSITIVE_ACCESS",
+      "SIG_NONBASELINE_EGRESS"
+    ]
+  },
+  "content": {
+    "summary": "Human-marked false positive for this exact executable hash and signal set",
+    "note": "fixture suppression created from feedback mark false_positive",
+    "verdict": "false_positive",
+    "alert_id": "al_876c90b4ef564b34"
+  },
+  "source_feedback_id": "fb_c656e10693ef8be6",
+  "actor": "human:analyst@host-lab-01",
+  "active": true,
+  "created_at": "2026-12-16T05:05:00.000Z",
+  "generation": 1
+}

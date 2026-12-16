@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/case.v1.schema.json",
+  "title": "antibody.case.v1",
+  "description": "Candidate triage case built from deterministic attention signals within an event-time window for one actor.",
+  "type": "object",
+  "required": [
+    "schema",
+    "case_id",
+    "run_id",
+    "trace_id",
+    "window",
+    "signals",
+    "subject",
+    "context",
+    "baseline",
+    "memory_hints",
+    "status"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.case.v1"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^case_[a-f0-9]{16}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[a-z0-9]{8,32}$"
+    },
+    "trace_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signal"
+      }
+    },
+    "subject": {
+      "$ref": "#/$defs/process"
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "process_tree": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/process_node"
+          },
+          "maxItems": 64
+        },
+        "file_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "remote_endpoints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "event_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_time_start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "event_time_end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        }
+      },
+      "required": [
+        "process_tree",
+        "file_paths",
+        "remote_endpoints",
+        "event_count",
+        "event_time_start",
+        "event_time_end"
+      ]
+    },
+    "baseline": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/baseline_ref"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "memory_hints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/memory_hint"
+      },
+      "maxItems": 16
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "triaging",
+        "benign",
+        "suspicious",
+        "malicious",
+        "suppressed",
+        "degraded_fallback",
+        "error"
+      ]
+    },
+    "suppressed_by": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^mem_[a-f0-9]{16}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "degraded_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "llm_unavailable",
+            "llm_timeout",
+            "llm_response_invalid",
+            "budget_exhausted",
+            "provider_circuit_open"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "process": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exe_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_time_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "ppid",
+        "uid",
+        "exe",
+        "exe_sha256",
+        "argv",
+        "cwd",
+        "start_time_ticks"
+      ]
+    },
+    "signal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "enum": [
+            "SIG_WRITABLE_EXEC",
+            "SIG_SENSITIVE_ACCESS",
+            "SIG_NONBASELINE_EGRESS",
+            "SIG_BASELINE_DEVIATION"
+          ]
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-HJKMNP-TV-Z]{26}|ev_[a-f0-9]{8}_\\d{8})$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "event_id"
+      ]
+    },
+    "process_node": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_time_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "ppid",
+        "exe"
+      ]
+    },
+    "baseline_ref": {
+      "type": "object",
+      "properties": {
+        "baseline_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^bl_[a-f0-9]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "baseline_id",
+        "generation"
+      ]
+    },
+    "memory_hint": {
+      "type": "object",
+      "properties": {
+        "memory_id": {
+          "type": "string",
+          "pattern": "^mem_[a-f0-9]{16}$"
+        },
+        "type": {
+          "enum": [
+            "suppression",
+            "allowlist",
+            "precedent",
+            "lesson"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "memory_id",
+        "type",
+        "summary"
+      ]
+    }
+  }
+}

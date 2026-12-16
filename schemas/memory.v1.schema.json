@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/memory.v1.schema.json",
+  "title": "antibody.memory.v1",
+  "description": "Long-term memory item (suppression, allowlist, precedent, lesson). Only explicit human feedback writes active memory items; suppression scope matches when exe+exe_sha256 are equal and scope.signals is a subset of the case signals.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "type",
+    "scope",
+    "content",
+    "source_feedback_id",
+    "actor",
+    "active",
+    "created_at",
+    "generation"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.memory.v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^mem_[a-f0-9]{16}$"
+    },
+    "type": {
+      "enum": [
+        "suppression",
+        "allowlist",
+        "precedent",
+        "lesson"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "exe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exe_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "SIG_WRITABLE_EXEC",
+              "SIG_SENSITIVE_ACCESS",
+              "SIG_NONBASELINE_EGRESS",
+              "SIG_BASELINE_DEVIATION"
+            ]
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "alert_id": {
+          "type": "string",
+          "pattern": "^al_[a-f0-9]{16}$"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "source_feedback_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^fb_[a-f0-9]{16}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "actor": {
+      "type": "string",
+      "minLength": 1
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revoked_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "suppression"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": [
+              "exe",
+              "exe_sha256",
+              "signals"
+            ],
+            "properties": {
+              "signals": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

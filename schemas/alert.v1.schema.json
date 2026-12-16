@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/alert.v1.schema.json",
+  "title": "antibody.alert.v1",
+  "description": "Alert generated only for analyses with analysis_origin ai or degraded_fallback. Evidence entries reference stored event/memory ids plus metadata; file contents and credentials are never embedded.",
+  "type": "object",
+  "required": [
+    "schema",
+    "alert_id",
+    "case_id",
+    "analysis_id",
+    "analysis_origin",
+    "ai_generated",
+    "degraded_reason",
+    "run_id",
+    "created_at",
+    "verdict",
+    "severity",
+    "confidence",
+    "title",
+    "reasoning",
+    "evidence_refs",
+    "entities",
+    "trigger_signals",
+    "recommended_action",
+    "response",
+    "model_meta",
+    "redaction"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.alert.v1"
+    },
+    "alert_id": {
+      "type": "string",
+      "pattern": "^al_[a-f0-9]{16}$"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^case_[a-f0-9]{16}$"
+    },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^an_[a-f0-9]{16}$"
+    },
+    "analysis_origin": {
+      "enum": [
+        "ai",
+        "degraded_fallback"
+      ]
+    },
+    "ai_generated": {
+      "type": "boolean"
+    },
+    "degraded_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "llm_unavailable",
+            "llm_timeout",
+            "llm_response_invalid",
+            "budget_exhausted",
+            "provider_circuit_open"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[a-z0-9]{8,32}$"
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "verdict": {
+      "enum": [
+        "suspicious",
+        "malicious"
+      ]
+    },
+    "severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reasoning": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/event_ref"
+          },
+          {
+            "$ref": "#/$defs/memory_ref"
+          }
+        ]
+      }
+    },
+    "entities": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/process"
+        },
+        "file_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "remote_endpoints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "event_time_start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "event_time_end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        }
+      },
+      "required": [
+        "subject",
+        "file_paths",
+        "remote_endpoints",
+        "event_time_start",
+        "event_time_end"
+      ]
+    },
+    "trigger_signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signal"
+      }
+    },
+    "recommended_action": {
+      "enum": [
+        "notify",
+        "dry_run",
+        "block_process",
+        "needs_human",
+        "none"
+      ]
+    },
+    "response": {
+      "$ref": "#/$defs/response"
+    },
+    "model_meta": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/model_meta"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "redaction": {
+      "type": "object",
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "applied",
+        "rules"
+      ]
+    }
+  },
+  "$defs": {
+    "process": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exe_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_time_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "ppid",
+        "uid",
+        "exe",
+        "exe_sha256",
+        "argv",
+        "cwd",
+        "start_time_ticks"
+      ]
+    },
+    "signal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "enum": [
+            "SIG_WRITABLE_EXEC",
+            "SIG_SENSITIVE_ACCESS",
+            "SIG_NONBASELINE_EGRESS",
+            "SIG_BASELINE_DEVIATION"
+          ]
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-HJKMNP-TV-Z]{26}|ev_[a-f0-9]{8}_\\d{8})$"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "event_id"
+      ]
+    },
+    "model_meta": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tools_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "adapter",
+        "provider",
+        "model",
+        "prompt_version",
+        "tools_version"
+      ]
+    },
+    "event_ref": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "event"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-HJKMNP-TV-Z]{26}|ev_[a-f0-9]{8}_\\d{8})$"
+        },
+        "ts": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "event_kind": {
+          "enum": [
+            "process.exec",
+            "file.access",
+            "net.connect",
+            "auth.session",
+            "persistence.change"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "why"
+      ]
+    },
+    "memory_ref": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "memory"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^mem_[a-f0-9]{16}$"
+        },
+        "ts": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "role": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "why"
+      ]
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "configured_mode": {
+          "enum": [
+            "dry-run",
+            "notify",
+            "block"
+          ]
+        },
+        "planned_action": {
+          "enum": [
+            "notify",
+            "dry_run",
+            "block_process",
+            "needs_human",
+            "none"
+          ]
+        },
+        "action": {
+          "enum": [
+            "notify",
+            "dry_run",
+            "block_process",
+            "needs_human",
+            "none"
+          ]
+        },
+        "status": {
+          "enum": [
+            "simulated",
+            "would_execute",
+            "skipped",
+            "executed",
+            "already_exited",
+            "refused",
+            "failed",
+            "notified"
+          ]
+        },
+        "executor": {
+          "enum": [
+            "dry-run",
+            "notify",
+            "os",
+            "simulated"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configured_mode",
+        "planned_action",
+        "action",
+        "status",
+        "executor",
+        "idempotency_key"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "const": "ai"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ai_generated": {
+            "const": true
+          },
+          "degraded_reason": {
+            "type": "null"
+          },
+          "model_meta": {
+            "$ref": "#/$defs/model_meta"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "analysis_origin"
+        ],
+        "properties": {
+          "analysis_origin": {
+            "const": "degraded_fallback"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ai_generated": {
+            "const": false
+          },
+          "degraded_reason": {
+            "enum": [
+              "llm_unavailable",
+              "llm_timeout",
+              "llm_response_invalid",
+              "budget_exhausted",
+              "provider_circuit_open"
+            ]
+          },
+          "verdict": {
+            "const": "suspicious"
+          },
+          "recommended_action": {
+            "const": "notify"
+          },
+          "model_meta": {
+            "type": "null"
+          },
+          "response": {
+            "properties": {
+              "planned_action": {
+                "not": {
+                  "const": "block_process"
+                }
+              },
+              "action": {
+                "not": {
+                  "const": "block_process"
+                }
+              },
+              "executor": {
+                "not": {
+                  "const": "os"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

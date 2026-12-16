@@ -1,0 +1,645 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/policy.v1.schema.json",
+  "title": "antibody.policy.v1",
+  "description": "Policy/config snapshot and profile seam selection. Defaults (mode=detect, response_mode=notify, block disabled, localhost model endpoint, full fixed tool allowlist) are applied by core.validatePolicy before semantic checks. Block requires explicit enabled+confirmed; non-localhost endpoints require endpoint_confirmed=true.",
+  "type": "object",
+  "required": [
+    "schema",
+    "profile"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.policy.v1"
+    },
+    "profile": {
+      "enum": [
+        "live",
+        "replay",
+        "test"
+      ]
+    },
+    "seams": {
+      "$ref": "#/$defs/seams"
+    },
+    "mode": {
+      "enum": [
+        "learn",
+        "detect"
+      ]
+    },
+    "response_mode": {
+      "enum": [
+        "dry-run",
+        "notify",
+        "block"
+      ]
+    },
+    "block": {
+      "$ref": "#/$defs/block"
+    },
+    "replay": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "enum": [
+            "simulated",
+            "os"
+          ]
+        }
+      }
+    },
+    "protected_exes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "signals": {
+      "$ref": "#/$defs/signals"
+    },
+    "llm": {
+      "$ref": "#/$defs/llm"
+    },
+    "prompt_version": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+    },
+    "tools": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "get_case",
+              "query_events",
+              "get_process_tree",
+              "get_file_metadata",
+              "get_network_summary",
+              "get_baseline",
+              "search_memory"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "data_dir": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "seams": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "enum": [
+            "live",
+            "replay",
+            "fake"
+          ]
+        },
+        "llm_adapter": {
+          "enum": [
+            "openai-compatible",
+            "cassette",
+            "scripted"
+          ]
+        },
+        "response_executor": {
+          "enum": [
+            "os",
+            "simulated",
+            "dry-run"
+          ]
+        }
+      }
+    },
+    "block": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "min_severity": {
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "properties": {
+        "window_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "writable_exec": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "trusted_exes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "sensitive_access": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "globs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "nonbaseline_egress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "baseline_deviation": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key_env": {
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint_confirmed": {
+          "type": "boolean"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_rounds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "token_budget": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "case_deadline_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool_mode": {
+          "enum": [
+            "native",
+            "prompt-json"
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "live"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "seams": {
+            "properties": {
+              "source": {
+                "const": "live"
+              },
+              "llm_adapter": {
+                "const": "openai-compatible"
+              },
+              "response_executor": {
+                "const": "os"
+              }
+            }
+          },
+          "replay": {
+            "properties": {
+              "actions": {
+                "const": "simulated"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "replay"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "seams": {
+            "properties": {
+              "source": {
+                "const": "replay"
+              },
+              "llm_adapter": {
+                "enum": [
+                  "cassette",
+                  "openai-compatible"
+                ]
+              },
+              "response_executor": {
+                "enum": [
+                  "simulated",
+                  "os"
+                ]
+              }
+            }
+          },
+          "replay": {
+            "properties": {
+              "actions": {
+                "enum": [
+                  "simulated",
+                  "os"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "test"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "seams": {
+            "properties": {
+              "source": {
+                "const": "fake"
+              },
+              "llm_adapter": {
+                "enum": [
+                  "scripted",
+                  "cassette"
+                ]
+              },
+              "response_executor": {
+                "enum": [
+                  "simulated",
+                  "dry-run"
+                ]
+              }
+            }
+          },
+          "replay": {
+            "properties": {
+              "actions": {
+                "const": "simulated"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "seams"
+        ],
+        "properties": {
+          "profile": {
+            "const": "replay"
+          },
+          "seams": {
+            "required": [
+              "llm_adapter"
+            ],
+            "properties": {
+              "llm_adapter": {
+                "const": "openai-compatible"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "llm": {
+            "required": [
+              "endpoint_confirmed"
+            ],
+            "properties": {
+              "endpoint_confirmed": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "replay"
+        ],
+        "properties": {
+          "profile": {
+            "const": "replay"
+          },
+          "replay": {
+            "required": [
+              "actions"
+            ],
+            "properties": {
+              "actions": {
+                "const": "os"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "seams": {
+            "properties": {
+              "response_executor": {
+                "const": "os"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "seams"
+        ],
+        "properties": {
+          "profile": {
+            "const": "replay"
+          },
+          "seams": {
+            "required": [
+              "response_executor"
+            ],
+            "properties": {
+              "response_executor": {
+                "const": "os"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "replay"
+        ],
+        "properties": {
+          "replay": {
+            "required": [
+              "actions"
+            ],
+            "properties": {
+              "actions": {
+                "const": "os"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "seams"
+        ],
+        "properties": {
+          "profile": {
+            "const": "replay"
+          },
+          "seams": {
+            "required": [
+              "response_executor"
+            ],
+            "properties": {
+              "response_executor": {
+                "const": "simulated"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "replay": {
+            "properties": {
+              "actions": {
+                "not": {
+                  "const": "os"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "block"
+        ],
+        "properties": {
+          "block": {
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "response_mode"
+        ],
+        "properties": {
+          "response_mode": {
+            "const": "block"
+          },
+          "block": {
+            "required": [
+              "confirmed"
+            ],
+            "properties": {
+              "confirmed": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "response_mode"
+        ],
+        "properties": {
+          "response_mode": {
+            "const": "block"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "block"
+        ],
+        "properties": {
+          "block": {
+            "required": [
+              "enabled",
+              "confirmed"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "confirmed": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "llm"
+        ],
+        "properties": {
+          "llm": {
+            "required": [
+              "base_url"
+            ],
+            "properties": {
+              "base_url": {
+                "not": {
+                  "pattern": "^https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/.*)?$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "llm": {
+            "required": [
+              "endpoint_confirmed"
+            ],
+            "properties": {
+              "endpoint_confirmed": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

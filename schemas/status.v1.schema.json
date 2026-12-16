@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/status.v1.schema.json",
+  "title": "antibody.status.v1",
+  "description": "Aggregated status snapshot shared by `antibody status --json` and `doctor` (also written atomically to <data-dir>/health.json).",
+  "type": "object",
+  "required": [
+    "schema",
+    "agent",
+    "mode",
+    "response_mode",
+    "degraded",
+    "degraded_reasons",
+    "sources",
+    "llm",
+    "cases",
+    "analyses",
+    "baseline",
+    "memory",
+    "policy",
+    "store",
+    "pipeline"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.status.v1"
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "starting",
+            "running",
+            "stopping",
+            "degraded",
+            "stopped"
+          ]
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "enum": [
+            "live",
+            "replay",
+            "test"
+          ]
+        },
+        "data_dir": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "state",
+        "pid",
+        "profile",
+        "data_dir"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "learn",
+        "detect"
+      ]
+    },
+    "response_mode": {
+      "enum": [
+        "dry-run",
+        "notify",
+        "block"
+      ]
+    },
+    "degraded": {
+      "type": "boolean"
+    },
+    "degraded_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "enum": [
+              "available",
+              "degraded",
+              "unavailable",
+              "disabled"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "events_lost": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "reason",
+          "events_total",
+          "events_lost",
+          "last_event_at"
+        ]
+      }
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "available",
+            "degraded",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tools_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "consecutive_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "circuit_open": {
+          "type": "boolean"
+        },
+        "tokens_in": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_out": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cassette_hits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cassette_misses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_latency_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "endpoint",
+        "model",
+        "adapter",
+        "prompt_version",
+        "tools_version",
+        "requests",
+        "failures",
+        "consecutive_failures",
+        "circuit_open",
+        "tokens_in",
+        "tokens_out",
+        "cassette_hits",
+        "cassette_misses",
+        "last_error",
+        "last_latency_ms"
+      ]
+    },
+    "cases": {
+      "type": "object",
+      "properties": {
+        "queued": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "triaging": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "benign": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suspicious": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "malicious": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suppressed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "degraded_fallback": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "queued",
+        "triaging",
+        "benign",
+        "suspicious",
+        "malicious",
+        "suppressed",
+        "degraded_fallback",
+        "error"
+      ]
+    },
+    "analyses": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ai": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "degraded_fallback": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_suppression": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "budget_exhausted": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "ai",
+        "degraded_fallback",
+        "memory_suppression",
+        "budget_exhausted"
+      ]
+    },
+    "baseline": {
+      "type": "object",
+      "properties": {
+        "baseline_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^bl_[a-f0-9]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "baseline_id",
+        "generation",
+        "last_error"
+      ]
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suppressions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "precedents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "items",
+        "suppressions",
+        "precedents",
+        "generation"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "block_enabled": {
+          "type": "boolean"
+        },
+        "block_min_severity": {
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "block_min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "generation",
+        "config_generation",
+        "block_enabled",
+        "block_min_severity",
+        "block_min_confidence",
+        "last_error"
+      ]
+    },
+    "store": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "driver",
+        "path",
+        "schema_version",
+        "ok"
+      ]
+    },
+    "pipeline": {
+      "type": "object",
+      "properties": {
+        "ingest_queue_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "triage_queue_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "events_dropped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cases_dropped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "case_build_latency_p95_ms": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ingest_queue_depth",
+        "triage_queue_depth",
+        "events_dropped",
+        "cases_dropped",
+        "case_build_latency_p95_ms"
+      ]
+    }
+  }
+}

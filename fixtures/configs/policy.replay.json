@@ -1,0 +1,80 @@
+{
+  "schema": "antibody.policy.v1",
+  "profile": "replay",
+  "seams": {
+    "source": "replay",
+    "llm_adapter": "cassette",
+    "response_executor": "simulated"
+  },
+  "mode": "detect",
+  "response_mode": "notify",
+  "block": {
+    "enabled": false,
+    "confirmed": false,
+    "min_severity": "high",
+    "min_confidence": 0.8
+  },
+  "replay": {
+    "actions": "simulated"
+  },
+  "protected_exes": [
+    "/usr/bin/sshd",
+    "/sbin/init",
+    "/lib/systemd/systemd"
+  ],
+  "signals": {
+    "window_ms": 60000,
+    "writable_exec": {
+      "enabled": true,
+      "paths": [
+        "/tmp/",
+        "/var/tmp/",
+        "/dev/shm/"
+      ],
+      "trusted_exes": []
+    },
+    "sensitive_access": {
+      "enabled": true,
+      "globs": [
+        "/home/*/.ssh/id_*",
+        "/home/*/.aws/credentials",
+        "/etc/shadow",
+        "/home/*/.gnupg/*",
+        "/root/.ssh/id_*"
+      ]
+    },
+    "nonbaseline_egress": {
+      "enabled": true
+    },
+    "baseline_deviation": {
+      "enabled": true
+    }
+  },
+  "llm": {
+    "provider": "openai-compatible",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "antibody-triage",
+    "api_key_env": "ANTIBODY_LLM_API_KEY",
+    "endpoint_confirmed": false,
+    "timeout_ms": 30000,
+    "max_steps": 6,
+    "max_tool_rounds": 8,
+    "token_budget": 16000,
+    "case_deadline_ms": 30000,
+    "retries": 2,
+    "tool_mode": "native"
+  },
+  "prompt_version": "triage-v1",
+  "tools": {
+    "enabled": [
+      "get_case",
+      "query_events",
+      "get_process_tree",
+      "get_file_metadata",
+      "get_network_summary",
+      "get_baseline",
+      "search_memory"
+    ]
+  },
+  "data_dir": "/var/lib/antibody-fixture"
+}

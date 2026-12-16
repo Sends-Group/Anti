@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antibody.dev/schemas/v1/event.v1.schema.json",
+  "title": "antibody.event.v1",
+  "description": "Normalized host event envelope (P0 kinds: process.exec, file.access, net.connect; P1 kinds auth.session/persistence.change are reserved placeholders and disabled in V1). File payloads carry metadata only, never file contents.",
+  "type": "object",
+  "required": [
+    "schema",
+    "event_id",
+    "ts",
+    "source",
+    "host",
+    "collector",
+    "kind",
+    "process"
+  ],
+  "properties": {
+    "schema": {
+      "const": "antibody.event.v1"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9A-HJKMNP-TV-Z]{26}|ev_[a-f0-9]{8}_\\d{8})$",
+      "description": "Live: 26-char ULID. Replay: preserved from trace or deterministically completed as ev_<trace_sha8>_<seq:08d>."
+    },
+    "ts": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "RFC3339 UTC millisecond timestamp; non-decreasing within a trace."
+    },
+    "source": {
+      "enum": [
+        "live",
+        "replay",
+        "test"
+      ]
+    },
+    "host": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+    },
+    "collector": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "process.exec",
+        "file.access",
+        "net.connect",
+        "auth.session",
+        "persistence.change"
+      ]
+    },
+    "process": {
+      "$ref": "#/$defs/process"
+    },
+    "file": {
+      "$ref": "#/$defs/file"
+    },
+    "net": {
+      "$ref": "#/$defs/net"
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "trace": {
+      "type": "object",
+      "properties": {
+        "trace_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "trace_id",
+        "seq"
+      ]
+    }
+  },
+  "$defs": {
+    "process": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exe_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_time_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "ppid",
+        "uid",
+        "exe",
+        "exe_sha256",
+        "argv",
+        "cwd",
+        "start_time_ticks"
+      ]
+    },
+    "file": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "op": {
+          "enum": [
+            "open",
+            "read",
+            "write",
+            "rename",
+            "unlink",
+            "chmod",
+            "chown"
+          ]
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "file_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "op",
+        "flags"
+      ]
+    },
+    "net": {
+      "type": "object",
+      "properties": {
+        "proto": {
+          "enum": [
+            "tcp",
+            "udp"
+          ]
+        },
+        "local": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "remote": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "direction": {
+          "enum": [
+            "outbound",
+            "inbound"
+          ]
+        }
+      },
+      "required": [
+        "proto",
+        "local",
+        "remote",
+        "direction"
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "ip": {
+          "type": "string",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "ip",
+        "port"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "file.access"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "file"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "net.connect"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "net"
+        ]
+      }
+    }
+  ]
+}

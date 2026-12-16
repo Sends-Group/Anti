@@ -1,0 +1,22 @@
+{
+  "name": "@antibody/tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cordis `ctx.tools` service skeleton and fixed read-only allowlist (pipeline in N5)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@antibody/core": "workspace:*",
+    "cordis": "4.0.0-rc.15"
+  }
+}
