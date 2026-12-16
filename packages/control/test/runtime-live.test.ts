@@ -126,7 +126,13 @@ describe('live profile runtime integration (N10)', () => {
       liveSourceOptions: {
         binaryPath: script,
         fileCapture: 'all',
-        probe: { platform: 'linux', euid: 0, kernelRelease: '6.8.0-45-generic', btfPath },
+        probe: {
+          platform: 'linux',
+          euid: 0,
+          kernelRelease: '6.8.0-45-generic',
+          btfPath,
+          capEff: '000001ffffffffff',
+        },
         restarts: { initialDelayMs: 10, maxDelayMs: 20, maxRestarts: 2 },
         helloTimeoutMs: 1000,
         stopTimeoutMs: 500,
@@ -178,7 +184,13 @@ describe('live profile runtime integration (N10)', () => {
       dataDir: dir.path,
       liveSourceOptions: {
         binaryPath: join(dir.path, 'missing-helper'),
-        probe: { platform: 'linux', euid: 0, kernelRelease: '6.8.0-45-generic', btfPath },
+        probe: {
+          platform: 'linux',
+          euid: 0,
+          kernelRelease: '6.8.0-45-generic',
+          btfPath,
+          capEff: '000001ffffffffff',
+        },
       },
     })
     runtimes.push(runtime)

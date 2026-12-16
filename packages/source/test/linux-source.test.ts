@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -158,7 +158,15 @@ function linuxOptions(dir: string, script: string, btfPath: string, extra: Parti
     dataDir: dir,
     binaryPath: script,
     fileCapture: 'all',
-    probe: { platform: 'linux', euid: 0, kernelRelease: '6.8.0-45-generic', btfPath },
+    // Inject capability bits explicitly: tests must not depend on the host
+    // /proc/self/status (macOS has none; Linux CI runners are unprivileged).
+    probe: {
+      platform: 'linux',
+      euid: 0,
+      kernelRelease: '6.8.0-45-generic',
+      btfPath,
+      capEff: '000001ffffffffff',
+    },
     restarts: { initialDelayMs: 10, maxDelayMs: 20, maxRestarts: 2 },
     helloTimeoutMs: 500,
     stopTimeoutMs: 500,
@@ -366,6 +374,69 @@ describe('SourceLinux sidecar lifecycle, protocol and recording (N10 / A1)', () 
         reason: `collector_binary_missing:${join(dir.path, 'missing-helper')}`,
       })
       await missing.stop()
+    } finally {
+      dir.cleanup()
+    }
+  })
+
+  it('degrades on Linux capability bits without spawning when capEff lacks CAP_BPF/CAP_PERFMON (portable macOS/Linux)', async () => {
+    const dir = createTempDataDir()
+    try {
+      const btfPath = writeBtf(dir.path)
+      const pidFile = join(dir.path, 'no-spawn-pids.txt')
+      const script = writeFakeCollector(dir.path, liveMessages([]), { pidFile })
+      // euid 0 with an unprivileged container CapEff mask (no CAP_BPF/CAP_PERFMON)
+      // exercises the Linux privilege branch on macOS without touching host /proc.
+      const source = new SourceLinux(
+        linuxOptions(dir.path, script, btfPath, {
+          probe: {
+            platform: 'linux',
+            euid: 0,
+            kernelRelease: '6.8.0-45-generic',
+            btfPath,
+            capEff: '00000000a80425fb',
+          },
+        }),
+      )
+      expect(source.probeResult).toMatchObject({
+        eligible: false,
+        reason: 'missing_capability:CAP_BPF+CAP_PERFMON',
+        privileges: {
+          root: true,
+          sufficient: false,
+          missing: ['CAP_BPF', 'CAP_PERFMON'],
+        },
+      })
+      await source.start()
+      expect(source.health().filter((s) => s.name !== 'auth' && s.name !== 'persistence')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'process',
+            state: 'unavailable',
+            reason: 'missing_capability:CAP_BPF+CAP_PERFMON',
+          }),
+          expect.objectContaining({
+            name: 'file',
+            state: 'unavailable',
+            reason: 'missing_capability:CAP_BPF+CAP_PERFMON',
+          }),
+          expect.objectContaining({
+            name: 'net',
+            state: 'unavailable',
+            reason: 'missing_capability:CAP_BPF+CAP_PERFMON',
+          }),
+        ]),
+      )
+      expect(source.capabilities()).toEqual({ process: false, file: false, net: false, auth: false, persistence: false })
+      expect(existsSync(pidFile)).toBe(false)
+      expect(source.health().find((s) => s.name === 'auth')).toMatchObject({
+        state: 'disabled',
+        reason: COLLECTOR_P1_DISABLED_REASON,
+      })
+      const logText = readFileSync(join(dir.path, 'logs', 'collector.log'), 'utf8')
+      expect(logText).toContain('collector unavailable: missing_capability:CAP_BPF+CAP_PERFMON')
+      expect(logText).not.toContain('spawned collector')
+      await source.stop()
     } finally {
       dir.cleanup()
     }
