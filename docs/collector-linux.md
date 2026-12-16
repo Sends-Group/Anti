@@ -25,7 +25,7 @@ Linux kernel tracepoints/kprobes
 - `agent run --profile live` 启动时创建并注册 `SourceLinux` 并开始 `ingestSource` 后台流（`profile=live`，事件经同一 Normalizer 入库）；优雅关闭顺序：`beginStop` → `triage.stop` → 停止 sidecar 并等待流 flush/录制关闭 → 等待在途 triage → 关闭 UDS → 最终 `health.json`（`state=stopped`）→ 逆序卸载 fiber。
 - **退出/崩溃退避**：sidecar 非预期退出时，P0 源先标 `degraded` + `collector_exited:...`，按 `initialDelayMs=250`、倍增、`maxDelayMs=5000`、`maxRestarts=5` 重启；耗尽后标 `unavailable` + `collector_restart_exhausted:<exit>`。`stop()`/卸载期间不重启。
 - **hello 超时**：`helloTimeoutMs`（默认 3000ms）内未收到 `hello` 时源标 `degraded` + `collector_no_hello`，不阻塞 Agent 启动。
-- **日志**：`<data-dir>/logs/collector.log`（目录 0700 / 文件 0600），记录 spawn 参数、hello、stderr、lost、重启/退出/停止；日志失败不影响主链路。
+- **日志与子进程环境**：`<data-dir>/logs/collector.log`（目录 0700 / 文件 0600），记录 spawn 参数、hello、stderr、lost、重启/退出/停止；日志失败不影响主链路。N14（L-3）起 sidecar 子进程使用最小环境变量白名单，不再继承 `ANTIBODY_LLM_API_KEY` 等敏感环境变量。
 - **停止**：`SIGTERM` → `stopTimeoutMs`（默认 1000ms）等待 → 仍存活则 `SIGKILL` 并回收；`stop()` 幂等。`nextBatch()` 在 `stop()` 后返回 EOF，驱动 `ingestSource` 正常 `endRun()` 并关闭 `TraceWriter`。
 - **协议校验**：每行 NDJSON 经 `antibody.collector.v1` 联合 schema 校验；无法解析/非法消息只记日志并递增 `protocol_error`，将可用源标 `degraded` + `collector_protocol_error`，后续合法事件仍处理；P1 事件被丢弃。畸形事件不会进入 Normalizer/SQLite。
 
@@ -123,3 +123,13 @@ antibody replay <trace.ndjson> --data-dir <dir> [--mode learn|detect]
 - 不默认抓取所有只读文件打开；只有敏感路径 token 命中或 `file_capture=all`。
 - P1（`auth.session`、`persistence.change`）在 V1 明确 disabled，仅保留占位。
 - 不监听网络、不依赖 auditd/inotify/ptrace；不把 eBPF 直接加载进 Node；非 Linux 平台不加载本插件的 native 代码（`source-linux` 仅在 live profile 的 Linux 上有意义，macOS 上默认是逐源 `unavailable` 降级且不影响 replay/test/CLI）。
+
+## 9. 相关文档
+
+- 仓库入口与快速开始：[README.md](../README.md)
+- 运维手册（部署、profile、配置热更新、响应与记忆）：[operations.md](operations.md)
+- CLI 参考（`collector probe|capture`、`agent run --profile live`）：[cli.md](cli.md)
+- 安全默认与隐私红线：[security.md](security.md)
+- 离线 A1–A10 / 实时 R1–R5 验收：[runbook-a1-a10.md](runbook-a1-a10.md)、[runbook-r1-r5.md](runbook-r1-r5.md)
+- FAQ 与排障：[faq.md](faq.md)
+- SEND-2 结论索引：[send2-index.md](send2-index.md)
