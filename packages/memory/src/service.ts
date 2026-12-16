@@ -3,7 +3,7 @@ import { MEMORY_TYPES, SIGNAL_IDS } from '@antibody/core'
 import type { AntibodyCase, FeedbackRecord, MemoryHint, MemoryItem, MemoryType } from '@antibody/core'
 import type {} from '@antibody/store'
 import type {} from '@antibody/tools'
-import type { ToolDefinition } from '@antibody/tools'
+import { markStableToolDefinition, type ToolDefinition } from '@antibody/tools'
 import {
   applyFeedback,
   checkSuppression,
@@ -139,7 +139,9 @@ export class MemoryService extends Service {
   constructor(ctx: Context) {
     super(ctx, 'memory')
     ctx.effect(() => {
-      const dispose = ctx.tools.registerTool(searchMemoryTool(this))
+      const definition = searchMemoryTool(this)
+      markStableToolDefinition(definition)
+      const dispose = ctx.tools.registerTool(definition)
       return () => {
         dispose()
       }
@@ -201,10 +203,7 @@ export class MemoryService extends Service {
    * on first application; idempotent repeats emit nothing and keep generation.
    */
   async recordFeedback(input: FeedbackInput): Promise<FeedbackMarkResult> {
-    const result = applyFeedback(this.ctx.store, {
-      ...input,
-      source: input.source ?? 'human',
-    })
+    const result = applyFeedback(this.ctx.store, input)
     if (!result.idempotent) {
       for (const item of result.memories) this.emitMemoryUpdated(item)
       const feedback: FeedbackRecord = result.feedback

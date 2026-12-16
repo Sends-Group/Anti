@@ -36,6 +36,10 @@ export const AI_CANDIDATE_FIELDS = [
 const AI_CANDIDATE_FIELD_SET = new Set<string>(AI_CANDIDATE_FIELDS)
 const AI_VERDICTS = new Set<VerdictValue>(['benign', 'suspicious', 'malicious'])
 const MAX_REASONING_LENGTH = 8000
+const MAX_EVIDENCE_REFS = 32
+const MAX_WHY_LENGTH = 500
+const MAX_RATIONALE_LENGTH = 1000
+const MAX_CANDIDATE_CONTENT_CHARS = 262_144
 
 export interface AiVerdictCandidate {
   verdict: VerdictValue
@@ -77,6 +81,12 @@ export function parseCandidateContent(
   const text = typeof content === 'string' ? content.trim() : ''
   if (text.length === 0) {
     return { ok: false, errors: ['response content is empty; expected a single JSON object'] }
+  }
+  if (text.length > MAX_CANDIDATE_CONTENT_CHARS) {
+    return {
+      ok: false,
+      errors: [`response content exceeds ${MAX_CANDIDATE_CONTENT_CHARS} characters`],
+    }
   }
   try {
     const value = JSON.parse(text) as unknown
@@ -157,28 +167,52 @@ export function validateAiVerdictCandidate(
     }
   }
 
-  // evidence_refs
+  // evidence_refs (bounded count/length + trace/host binding)
   const refsRaw = raw.evidence_refs
   const evidenceRefs: VerdictEvidenceRef[] = []
   if (!Array.isArray(refsRaw)) {
     errors.push('evidence_refs must be an array')
   } else {
+    if (refsRaw.length > MAX_EVIDENCE_REFS) {
+      errors.push(`evidence_refs must contain at most ${MAX_EVIDENCE_REFS} entries`)
+    }
+    let trustedHost: string | null = null
+    let trustedTrace: string | null = scope.caseRecord.trace_id
+    for (const signal of scope.caseRecord.signals) {
+      const trigger = scope.store.getEvent(signal.event_id)
+      if (!trigger) continue
+      trustedHost = trigger.host
+      if (trustedTrace === null) trustedTrace = trigger.trace?.trace_id ?? null
+      break
+    }
     const extension = Math.max(0, scope.evidenceExtensionMs ?? DEFAULT_EVIDENCE_EXTENSION_MS)
     const windowStart = Date.parse(scope.caseRecord.window.start)
     const windowEnd = Date.parse(scope.caseRecord.window.end)
     const allowedStart = Number.isFinite(windowStart) ? windowStart - extension : -Infinity
     const allowedEnd = Number.isFinite(windowEnd) ? windowEnd + extension : Infinity
-    refsRaw.forEach((item, index) => {
+    refsRaw.slice(0, MAX_EVIDENCE_REFS).forEach((item, index) => {
       const parsed = verdictEvidenceRefSchema.safeParse(item)
       if (!parsed.success) {
         errors.push(`evidence_refs[${index}] is invalid`)
         return
       }
       const ref = parsed.data
+      if (ref.why.length > MAX_WHY_LENGTH) {
+        errors.push(`evidence_refs[${index}].why exceeds ${MAX_WHY_LENGTH} characters`)
+        return
+      }
       if (ref.kind === 'event') {
         const event = scope.store.getEvent(ref.id)
         if (!event) {
           errors.push(`evidence_refs[${index}].id references an event that does not exist`)
+          return
+        }
+        if (trustedTrace !== null && (event.trace?.trace_id ?? null) !== trustedTrace) {
+          errors.push(`evidence_refs[${index}].id references an event outside the Case trace scope`)
+          return
+        }
+        if (trustedHost !== null && event.host !== trustedHost) {
+          errors.push(`evidence_refs[${index}].id references an event outside the Case host scope`)
           return
         }
         const eventTs = Date.parse(event.ts)
@@ -228,6 +262,8 @@ export function validateAiVerdictCandidate(
   if (raw.recommended_action_rationale !== undefined) {
     if (typeof raw.recommended_action_rationale !== 'string') {
       errors.push('recommended_action_rationale must be a string')
+    } else if (raw.recommended_action_rationale.length > MAX_RATIONALE_LENGTH) {
+      errors.push(`recommended_action_rationale exceeds ${MAX_RATIONALE_LENGTH} characters`)
     } else {
       rationale = sanitizeText(raw.recommended_action_rationale)
     }

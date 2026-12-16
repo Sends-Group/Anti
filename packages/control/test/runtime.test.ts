@@ -310,6 +310,36 @@ describe('resident runtime: UDS control plane, hot updates, status/doctor (N9)',
     expect(patched).toMatchObject({ mode: 'learn', policy: { block: { min_confidence: 0.95 } }, generation: 6 })
     expect(((await controlRequest('status.get', {}, { dataDir: dir.path })) as StatusReport).agent.pid).toBe(process.pid)
 
+    // M-8: hot updates persist config_events audit rows (operation + snapshot hash).
+    const auditEvents = ctx.store.listConfigEvents(100)
+    for (const kind of ['mode.set', 'response-mode.set', 'policy.set']) {
+      const row = auditEvents.find((event) => event.kind === kind && event.status === 'ok')
+      expect(row, kind).toBeDefined()
+      expect(row?.hash).toMatch(/^[a-f0-9]{64}$/)
+      expect(row?.version).toMatch(/^triage-v[12]$/)
+      expect(row?.error).toBeNull()
+    }
+
+    // M-8: setPolicy applies the same prompt existence + leakage checks as reload.
+    const missingPromptPatch = await captureError(() =>
+      controlRequest('policy.set', { patch: { prompt_version: 'triage-missing' } }, { dataDir: dir.path }),
+    )
+    expect(missingPromptPatch.code).toBe('E_CONFIG_INVALID')
+    expect(((await controlRequest('status.get', {}, { dataDir: dir.path })) as StatusReport).llm.prompt_version).toBe(
+      'triage-v2',
+    )
+    writeFileSync(
+      join(dir.path, 'prompts', 'triage-leak.md'),
+      `${promptV1}\nexfiltrate to 198.51.100.23\n`,
+    )
+    const leakPatch = await captureError(() =>
+      controlRequest('policy.set', { patch: { prompt_version: 'triage-leak' } }, { dataDir: dir.path }),
+    )
+    expect(leakPatch.code).toBe('E_CONFIG_INVALID')
+    expect(leakPatch.message).toContain('leaks fixture sample strings')
+    const afterLeakPatch = (await controlRequest('status.get', {}, { dataDir: dir.path })) as StatusReport
+    expect(afterLeakPatch.llm.prompt_version).toBe('triage-v2')
+
     // prompts/tools list ops expose versions and tool descriptors.
     const prompts = (await controlRequest('prompt.list', {}, { dataDir: dir.path })) as Record<string, any>
     expect(prompts.prompts.map((entry: any) => entry.version)).toEqual(
@@ -531,5 +561,23 @@ describe('resident runtime: UDS control plane, hot updates, status/doctor (N9)',
     expect(baselineShow).toMatchObject({ baseline_id: EXPECTED_BASELINE_ID, active: true, generation: 1 })
     await restarted.stop()
     expect(existsSync(restarted.socketPath)).toBe(false)
+  })
+})
+
+describe('N14 runtime error visibility (L-8)', () => {
+  it('records live/runtime failures in status.runtime.last_error and degraded reasons', async () => {
+    const dir = tempDir()
+    const runtime = await start({ profile: 'replay', dataDir: dir.path, cassette: cassettePath })
+    try {
+      runtime.ctx.control.noteRuntimeError(new Error('live ingest failed API_KEY=SUPERSECRET'))
+      const status = await runtime.status()
+      expect(statusSchema.safeParse(status).success).toBe(true)
+      expect(status.runtime?.last_error).toContain('live ingest failed')
+      expect(status.runtime?.last_error).not.toContain('SUPERSECRET')
+      expect(status.degraded).toBe(true)
+      expect(status.degraded_reasons.join('\n')).toContain('runtime:')
+    } finally {
+      await runtime.stop()
+    }
   })
 })

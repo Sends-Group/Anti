@@ -24,6 +24,9 @@ export interface ToolScopeWindow {
   extension_ms: number
   /** Maximum extension allowed by the service (hard cap). */
   max_extension_ms: number
+  /** Case evidence binding (trace/host) so queries cannot cross traces/hosts. */
+  trace_id: string | null
+  host: string | null
 }
 
 export interface ToolRuntimeContext {

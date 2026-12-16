@@ -74,7 +74,7 @@ export function assertSupportedSchema(value: string): SchemaId {
       { schema: value, major: parsed.major },
     )
   }
-  if (!(parsed.name in SCHEMA_IDS)) {
+  if (!Object.hasOwn(SCHEMA_IDS, parsed.name)) {
     throw new AntibodyError('E_SCHEMA_UNSUPPORTED', `unknown schema name: ${parsed.name}`, { schema: value })
   }
   return value as SchemaId

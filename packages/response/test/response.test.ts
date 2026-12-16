@@ -499,7 +499,13 @@ describe('response alerts: alert.v1 generation, arbitration and audit (N7)', () 
     const dir = tempDir()
     const backend = new FakeOsBackend()
     backend.procs.set(4242, subjectStat())
+    let pendingDuringSignal: string | null = null
+    let handleRef: ProfileContext | null = null
     backend.onSignal = (pid, signal) => {
+      if (signal === 'SIGTERM' && handleRef) {
+        const actions = handleRef.ctx.store.listResponseActions(ALERT_ID, 10)
+        pendingDuringSignal = actions.length === 1 ? actions[0]!.status : `count=${actions.length}`
+      }
       if (signal === 'SIGKILL') backend.procs.delete(pid)
     }
     const handle = await bootReplay(
@@ -511,6 +517,7 @@ describe('response alerts: alert.v1 generation, arbitration and audit (N7)', () 
       },
       { osBackend: backend },
     )
+    handleRef = handle
     try {
       expect(handle.ctx.policy.get()?.seams.response_executor).toBe('os')
       handle.ctx.llm.setAdapter(maliciousSteps(), 'cassette')
@@ -545,6 +552,8 @@ describe('response alerts: alert.v1 generation, arbitration and audit (N7)', () 
       })
       expect(executedEvents).toHaveLength(1)
       expect(executedEvents[0]).toMatchObject({ alert_id: ALERT_ID, status: 'executed', executor: 'os' })
+      // L-2: a pending response action is persisted before any OS signal is sent.
+      expect(pendingDuringSignal).toBe('pending')
       expect(handle.ctx.response.status()).toMatchObject({ alerts_generated: 1, executed: 1 })
 
       const repeat = await handle.ctx.response.executeAlert(ALERT_ID)

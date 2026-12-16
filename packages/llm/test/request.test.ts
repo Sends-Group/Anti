@@ -134,6 +134,34 @@ describe('outbound redaction (llm/pre-request fallback)', () => {
     // Input is not mutated.
     expect(withExtra.messages[1]!.content).toContain('hunter2')
   })
+
+  it('redacts URL query params, Authorization/-H headers and --url strings outbound (H-1)', () => {
+    const secrets = ['SECRET', 'hunter2', 'topsecret']
+    const payload = [
+      'curl -H "Authorization: Bearer SECRET" --url=https://host/?api_key=SECRET',
+      'https://host/?api_key=SECRET',
+      'foo&token=SECRET',
+      'Authorization: Bearer SECRET',
+    ].join('\n')
+    const out = redactOutboundText(payload)
+    for (const secret of secrets) expect(out).not.toContain(secret)
+    expect(out).toContain('Authorization: ***')
+    expect(out).toContain('--url=https://host/?api_key=***')
+    expect(out).toContain('foo&token=***')
+
+    const request = baseRequest()
+    request.messages[1]!.content = payload
+    request.messages[2]!.toolCalls![0]!.arguments = JSON.stringify({
+      header: 'Authorization: Bearer SECRET',
+      url: 'https://host/?api_key=SECRET',
+    })
+    const redacted = redactChatRequest(request, ['SECRET'])
+    const serialized = JSON.stringify(redacted)
+    expect(serialized).not.toContain('SECRET')
+    expect(serialized).not.toContain('hunter2')
+    expect(serialized).not.toContain('topsecret')
+    expect(redacted.messages[2]!.toolCalls![0]!.arguments).toContain('***')
+  })
 })
 
 describe('canonical request hash', () => {

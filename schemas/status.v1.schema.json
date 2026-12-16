@@ -519,6 +519,24 @@
         "cases_dropped",
         "case_build_latency_p95_ms"
       ]
+    },
+    "runtime": {
+      "type": "object",
+      "properties": {
+        "last_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "last_error"
+      ]
     }
   }
 }

@@ -48,6 +48,62 @@ interface ResolvedConfig {
 }
 
 const MAX_ERROR_BODY_CHARS = 200
+/** Hard cap on a single model response body (bytes) to prevent memory/DB abuse. */
+export const MAX_RESPONSE_BODY_BYTES = 1_048_576
+
+async function readResponseTextBounded(
+  res: Response,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const body = (res as unknown as { body?: ReadableStream<Uint8Array> | null }).body
+  if (body && typeof (body as { getReader?: unknown }).getReader === 'function') {
+    const reader = body.getReader()
+    const chunks: Buffer[] = []
+    let total = 0
+    try {
+      for (;;) {
+        if (signal?.aborted) {
+          await reader.cancel().catch(() => undefined)
+          throw new AntibodyError('E_LLM_TIMEOUT', 'llm response aborted', {
+            retryable: false,
+            aborted: true,
+          })
+        }
+        const step = await reader.read()
+        if (step.done) break
+        const value = step.value
+        if (value === undefined) continue
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw new AntibodyError(
+            'E_LLM_RESPONSE_INVALID',
+            `llm response body exceeds ${maxBytes} bytes`,
+            { retryable: false, response_too_large: true, max_bytes: maxBytes },
+          )
+        }
+        chunks.push(Buffer.from(value))
+      }
+      return Buffer.concat(chunks).toString('utf8')
+    } finally {
+      try {
+        reader.releaseLock()
+      } catch {
+        // ignore release errors
+      }
+    }
+  }
+  const text = await res.text()
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new AntibodyError('E_LLM_RESPONSE_INVALID', `llm response body exceeds ${maxBytes} bytes`, {
+      retryable: false,
+      response_too_large: true,
+      max_bytes: maxBytes,
+    })
+  }
+  return text
+}
 
 function toAntibodyError(error: unknown): AntibodyError {
   if (isAntibodyError(error)) return error
@@ -386,8 +442,10 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
           headers: this.headers(),
           body,
           signal: controller.signal,
+          redirect: 'error',
         })
       } catch (error) {
+        if (isAntibodyError(error)) throw error
         if (timedOut) {
           throw new AntibodyError(
             'E_LLM_TIMEOUT',
@@ -410,8 +468,9 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
       }
 
       try {
-        rawText = await res.text()
+        rawText = await readResponseTextBounded(res, MAX_RESPONSE_BODY_BYTES, controller.signal)
       } catch (error) {
+        if (isAntibodyError(error)) throw error
         if (timedOut) {
           throw new AntibodyError(
             'E_LLM_TIMEOUT',
@@ -615,15 +674,26 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
           stream: false,
         }),
         signal: controller.signal,
+        redirect: 'error',
       })
+      const text = await readResponseTextBounded(res, MAX_RESPONSE_BODY_BYTES, controller.signal).catch(
+        () => '',
+      )
       if (!res.ok) {
-        const text = await res.text().catch(() => '')
         return {
           ok: false,
           detail: this.scrub(`HTTP ${res.status}${text ? `: ${text.slice(0, MAX_ERROR_BODY_CHARS)}` : ''}`),
         }
       }
-      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null
+      let json: Record<string, unknown> | null = null
+      try {
+        const parsed = JSON.parse(text) as unknown
+        json = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null
+      } catch {
+        json = null
+      }
       if (!json || !Array.isArray(json.choices) || json.choices.length === 0) {
         return { ok: false, detail: 'invalid chat/completions probe response' }
       }

@@ -5,6 +5,7 @@ import {
   SCHEMA_IDS,
   canonicalJson,
   eventSchema,
+  isSensitiveKey,
   makeReplayEventId,
   parseSchemaId,
   redactArgv,
@@ -41,7 +42,7 @@ export function assertEventSchemaSupported(raw: Record<string, unknown>): void {
       { schema, major: parsed.major },
     )
   }
-  if (!(parsed.name in SCHEMA_IDS)) {
+  if (!Object.hasOwn(SCHEMA_IDS, parsed.name)) {
     throw new AntibodyError('E_SCHEMA_UNSUPPORTED', `unknown event schema name: ${parsed.name}`, { schema })
   }
   throw new AntibodyError(
@@ -69,7 +70,7 @@ export function assertTraceHeaderSchemaSupported(raw: Record<string, unknown>): 
       { schema, major: parsed.major },
     )
   }
-  if (!(parsed.name in SCHEMA_IDS)) {
+  if (!Object.hasOwn(SCHEMA_IDS, parsed.name)) {
     throw new AntibodyError('E_SCHEMA_UNSUPPORTED', `unknown trace schema name: ${parsed.name}`, { schema })
   }
   throw new AntibodyError(
@@ -146,10 +147,12 @@ export function normalizeEvent(rawInput: unknown, options: NormalizeOptions = {}
   if (isPlainObject(raw.process)) {
     const proc = raw.process
     if (typeof proc.cwd === 'string' && proc.cwd.length > 0) {
-      proc.cwd = normalizeEventPath(proc.cwd)
+      proc.cwd = redactText(normalizeEventPath(proc.cwd))
     }
     if (typeof proc.exe === 'string' && proc.exe.length > 0) {
-      proc.exe = normalizeEventPath(proc.exe, typeof proc.cwd === 'string' ? proc.cwd : undefined)
+      proc.exe = redactText(
+        normalizeEventPath(proc.exe, typeof proc.cwd === 'string' ? proc.cwd : undefined),
+      )
     }
     if (Array.isArray(proc.argv) && proc.argv.every((token: unknown) => typeof token === 'string')) {
       proc.argv = redactArgv(proc.argv as string[])
@@ -157,11 +160,16 @@ export function normalizeEvent(rawInput: unknown, options: NormalizeOptions = {}
   }
   if (isPlainObject(raw.file) && typeof raw.file.path === 'string' && raw.file.path.length > 0) {
     const cwd = isPlainObject(raw.process) && typeof raw.process.cwd === 'string' ? raw.process.cwd : undefined
-    raw.file.path = normalizeEventPath(raw.file.path, cwd)
+    raw.file.path = redactText(normalizeEventPath(raw.file.path, cwd))
+    if (Array.isArray(raw.file.flags) && raw.file.flags.every((flag: unknown) => typeof flag === 'string')) {
+      raw.file.flags = raw.file.flags.map((flag: string) => redactText(flag))
+    }
   }
   if (isPlainObject(raw.labels)) {
     for (const [key, value] of Object.entries(raw.labels)) {
-      if (typeof value === 'string') raw.labels[key] = redactText(value)
+      if (typeof value === 'string') {
+        raw.labels[key] = isSensitiveKey(key) ? '***' : redactText(value)
+      }
     }
   }
 

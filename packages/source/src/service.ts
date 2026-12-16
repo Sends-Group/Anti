@@ -48,6 +48,8 @@ export interface IngestSummary {
   source_health: SourceHealth[]
   cases_created: number
   case_ids: string[]
+  windows_evicted: number
+  events_dropped: number
 }
 
 /**
@@ -59,7 +61,12 @@ interface CasesHooks {
   beginRun?(options: { runId: string; traceId?: string | null; mode?: Mode }): void
   endRun?(): Promise<unknown> | unknown
   flush?(): Promise<unknown> | unknown
-  getRunStats?(): { cases_created: number; case_ids: string[] }
+  getRunStats?(): {
+    cases_created: number
+    case_ids: string[]
+    windows_evicted?: number
+    events_dropped?: number
+  }
 }
 
 function writerHeader(header: Partial<TraceHeader> | null): Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> | undefined {
@@ -175,17 +182,23 @@ export class SourcesService extends Service {
     const batchSize = options.batchSize ?? 256
 
     try {
+      // Live capture with `--record` has no source trace id: the TraceWriter
+      // assigns one (plus sequential `trace.seq`). Persist those same annotated
+      // events so stored events, the Case trace binding, tool scans, verdict
+      // evidence validation and the recorded trace share one trace context.
+      const recordWithoutSourceTrace = sourceTraceId === null && writer !== null
       for (;;) {
         const batch = await source.nextBatch(batchSize, 1000)
         lost += batch.lost
         if (batch.events.length > 0) {
           const normalized = batch.events.map((event) => normalizeEvent(event, options.normalizeOptions))
-          const result = store.insertEvents(normalized)
-          seen += normalized.length
+          const storedEvents = recordWithoutSourceTrace && writer ? writer.writeEvents(normalized) : normalized
+          const result = store.insertEvents(storedEvents)
+          seen += storedEvents.length
           inserted += result.inserted
           skipped += result.skipped
-          if (writer) writer.writeEvents(normalized)
-          for (const event of normalized) {
+          if (writer && !recordWithoutSourceTrace) writer.writeEvents(normalized)
+          for (const event of storedEvents) {
             await this.ctx.parallel('event/ingested', event)
           }
         }
@@ -212,7 +225,8 @@ export class SourcesService extends Service {
       }
     }
 
-    const caseStats = casesHooks?.getRunStats?.() ?? { cases_created: 0, case_ids: [] }
+    const caseStats =
+      casesHooks?.getRunStats?.() ?? { cases_created: 0, case_ids: [], windows_evicted: 0, events_dropped: 0 }
     return {
       run_id: runId,
       profile,
@@ -222,13 +236,15 @@ export class SourcesService extends Service {
       events_seen: seen,
       events_inserted: inserted,
       events_skipped: skipped,
-      events_lost: lost,
+      events_lost: lost + (caseStats.events_dropped ?? 0),
       recorded_to: writer ? writer.file : null,
       started_at: startedAt,
       ended_at: endedAt,
       source_health: source.health(),
       cases_created: caseStats.cases_created,
       case_ids: [...caseStats.case_ids],
+      windows_evicted: caseStats.windows_evicted ?? 0,
+      events_dropped: caseStats.events_dropped ?? 0,
     }
   }
 

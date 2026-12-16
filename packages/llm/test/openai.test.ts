@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AntibodyError, type ChatRequest } from '@antibody/core'
-import { OpenAiCompatibleAdapter } from '@antibody/llm'
+import { MAX_RESPONSE_BODY_BYTES, OpenAiCompatibleAdapter } from '@antibody/llm'
 import { chatCompletion, delay, sendJson, startMockServer } from './helpers.js'
 
 const KEY_ENV = 'ANTIBODY_LLM_API_KEY'
@@ -441,6 +441,54 @@ describe('OpenAiCompatibleAdapter: endpoint and API key safety', () => {
       expect(body).toMatchObject({ model: 'test-model', max_tokens: 1, temperature: 0 })
     } finally {
       await server.close()
+    }
+  })
+})
+
+describe('N14 LLM response bounds and redirect policy (M-7)', () => {
+  it('rejects oversized model responses with E_LLM_RESPONSE_INVALID without unbounded reads', async () => {
+    const server = await startMockServer((req, res) => {
+      const huge = chatCompletion({ content: 'x'.repeat(MAX_RESPONSE_BODY_BYTES + 4096) })
+      sendJson(res, 200, huge)
+    })
+    try {
+      const adapter = new OpenAiCompatibleAdapter({
+        base_url: server.baseUrl,
+        model: 'test-model',
+        retries: 0,
+      })
+      const error = await expectAntibodyError(adapter.chat(request()))
+      expect(error.code).toBe('E_LLM_RESPONSE_INVALID')
+      expect(error.details).toMatchObject({ response_too_large: true, max_bytes: MAX_RESPONSE_BODY_BYTES })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('refuses HTTP redirects instead of following them to another endpoint', async () => {
+    let targetHits = 0
+    const target = await startMockServer((req, res) => {
+      targetHits += 1
+      sendJson(res, 200, chatCompletion({ content: 'should not be reached' }))
+    })
+    const redirector = await startMockServer((req, res) => {
+      res.statusCode = 307
+      res.setHeader('location', `${target.baseUrl}/chat/completions`)
+      res.end()
+    })
+    try {
+      const adapter = new OpenAiCompatibleAdapter({
+        base_url: redirector.baseUrl,
+        model: 'test-model',
+        retries: 0,
+      })
+      const error = await expectAntibodyError(adapter.chat(request()))
+      expect(error.code).toBe('E_LLM_UNAVAILABLE')
+      expect(targetHits).toBe(0)
+      expect(redirector.requests.length).toBeGreaterThanOrEqual(1)
+    } finally {
+      await redirector.close()
+      await target.close()
     }
   })
 })

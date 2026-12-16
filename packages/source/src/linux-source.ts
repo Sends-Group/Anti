@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
   P1_RESERVED_EVENT_KINDS,
+  isSensitiveKey,
   type AntibodyEvent,
   type CollectorMessage,
   type EventBatch,
@@ -60,6 +61,35 @@ export interface SourceLinuxOptions {
 interface DataWaiter {
   resolve: () => void
   timer: NodeJS.Timeout
+}
+
+const COLLECTOR_ENV_ALLOWLIST = [
+  'PATH',
+  'HOME',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'TZ',
+  'USER',
+  'LOGNAME',
+] as const
+
+/** Minimal child environment for the native sidecar: no ambient secrets/LLM keys. */
+function collectorChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const key of COLLECTOR_ENV_ALLOWLIST) {
+    const value = process.env[key]
+    if (value !== undefined) env[key] = value
+  }
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    if (value === undefined) continue
+    if (isSensitiveKey(key) || /api_?key|secret|token|passw/i.test(key)) continue
+    env[key] = value
+  }
+  return env
 }
 
 const MAX_QUEUED_EVENTS = 50_000
@@ -320,7 +350,7 @@ export class SourceLinux implements EventSource {
     let child: ChildProcess
     try {
       const spawnImpl = this.options.spawnImpl ?? spawn
-      const env: NodeJS.ProcessEnv = { ...process.env, ...(this.options.env ?? {}) }
+      const env = collectorChildEnv(this.options.env)
       child = spawnImpl(binary, args, { stdio: ['ignore', 'pipe', 'pipe'], env, detached: false })
     } catch (error) {
       this.handleSpawnFailure(error)

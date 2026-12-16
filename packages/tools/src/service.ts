@@ -46,6 +46,17 @@ declare module 'cordis' {
   }
 }
 
+/**
+ * Definitions whose implementation fingerprint is stable across TypeScript
+ * source and compiled `dist` output (built-ins). Any other definition uses its
+ * `execute` source string, so handler changes affect `tools_version`.
+ */
+const STABLE_TOOL_DEFINITIONS = new WeakSet<object>(BUILTIN_TOOL_DEFINITIONS)
+
+export function markStableToolDefinition(definition: object): void {
+  STABLE_TOOL_DEFINITIONS.add(definition)
+}
+
 export interface ToolsServiceOptions {
   /** Per-tool execution timeout (default 2000ms, max 30000ms). */
   timeoutMs?: number
@@ -56,7 +67,7 @@ export interface ToolsServiceOptions {
   now?: () => number
 }
 
-export type ToolCallStatus = 'ok' | 'truncated' | 'denied' | 'timeout' | 'error'
+export type ToolCallStatus = 'ok' | 'truncated' | 'denied' | 'scope_denied' | 'timeout' | 'error'
 
 interface ParsedArgs {
   args: Record<string, unknown>
@@ -157,6 +168,8 @@ export class ToolsService extends Service {
   private readonly maxResultBytes: number
   private readonly scopeExtensionMs: number
   private lastToolsVersion = ''
+  private readonly inFlight = new Set<Promise<void>>()
+  private lastAuditError: string | null = null
 
   constructor(ctx: Context, options: ToolsServiceOptions = {}) {
     super(ctx, 'tools')
@@ -196,6 +209,19 @@ export class ToolsService extends Service {
         off()
       }
     }, 'tools-policy-version-sync')
+
+    // Graceful shutdown: let in-flight tool executions finish (and audit) before
+    // the fiber (and eventually the store) is disposed.
+    ctx.effect(() => () => this.drainInFlight(), 'tools-inflight-drain')
+  }
+
+  private async drainInFlight(): Promise<void> {
+    if (this.inFlight.size === 0) return
+    await Promise.allSettled([...this.inFlight])
+  }
+
+  getLastAuditError(): string | null {
+    return this.lastAuditError
   }
 
   private get policy(): PolicySnapshot | null {
@@ -272,7 +298,19 @@ export class ToolsService extends Service {
   }
 
   getTool(name: string): ToolDefinition | null {
-    return this.registry.get(name) ?? null
+    const definition = this.registry.get(name)
+    if (!definition) return null
+    const freeze = (value: unknown): unknown => {
+      if (value && typeof value === 'object') {
+        Object.freeze(value)
+        for (const item of Object.values(value as Record<string, unknown>)) freeze(item)
+      }
+      return value
+    }
+    return Object.freeze({
+      ...definition,
+      parameters: freeze(structuredClone(definition.parameters)) as Record<string, unknown>,
+    })
   }
 
   private isEnabledByPolicy(name: string): boolean {
@@ -319,6 +357,9 @@ export class ToolsService extends Service {
       version: definition.version,
       description: definition.description,
       parameters: definition.parameters,
+      // Include the handler implementation so a different `execute` changes the
+      // model-visible tools_version fingerprint.
+      execute: STABLE_TOOL_DEFINITIONS.has(definition) ? 'builtin-v1' : definition.execute.toString(),
     }))
     return `tools-${sha256Hex(canonicalJson(fingerprint)).slice(0, 16)}`
   }
@@ -360,11 +401,13 @@ export class ToolsService extends Service {
 
   private normalizeGuardError(error: unknown): AntibodyError {
     if (isAntibodyError(error)) {
-      if (error.code === 'E_TOOL_DENIED' || error.code === 'E_TOOL_TIMEOUT') return error
-      return new AntibodyError('E_TOOL_DENIED', error.message, error.details)
+      // Preserve existing contract codes (E_TOOL_DENIED/E_TOOL_TIMEOUT,
+      // E_DB_ERROR, E_INTERNAL, E_POLICY_INVALID, ...): only genuine
+      // pre-execution policy/schema/scope rejections surface as E_TOOL_DENIED.
+      return error
     }
     const message = error instanceof Error ? error.message : String(error)
-    return new AntibodyError('E_TOOL_DENIED', `tool call rejected: ${message}`)
+    return new AntibodyError('E_INTERNAL', `tool call failed: ${message}`)
   }
 
   private normalizeExecutionError(error: unknown): AntibodyError {
@@ -426,9 +469,21 @@ export class ToolsService extends Service {
     }
     if (!caseRecord) deny('Case scope could not be resolved', { case_id: caseId })
 
+    // Bind tool queries to the Case's trace/host so overlapping traces in a
+    // shared data-dir cannot expose each other's events.
+    let bindingHost: string | null = null
+    let bindingTrace: string | null = caseRecord.trace_id
+    for (const signal of caseRecord.signals) {
+      const triggerEvent = this.ctx.store.getEvent(signal.event_id)
+      if (!triggerEvent) continue
+      bindingHost = triggerEvent.host
+      if (bindingTrace === null) bindingTrace = triggerEvent.trace?.trace_id ?? null
+      break
+    }
     const scope = buildScopeWindow(
       caseRecord,
       options.scopeExtensionMs ?? this.scopeExtensionMs,
+      { traceId: bindingTrace, host: bindingHost },
     )
     return {
       call: { ...call },
@@ -495,7 +550,18 @@ export class ToolsService extends Service {
 
     try {
       const value = await Promise.race([work, timeoutPromise])
-      const durationMs = Math.max(0, Math.round(this.now() - startedAt))
+      const elapsedMs = Math.max(0, Math.round(this.now() - startedAt))
+      if (elapsedMs >= timeoutMs) {
+        // A synchronous handler that blocked the event loop can finish before
+        // the timer callback runs; still honour the timeout contract.
+        controller.abort()
+        throw new AntibodyError(
+          'E_TOOL_TIMEOUT',
+          `tool "${prepared.definition.name}" timed out after ${timeoutMs}ms`,
+          { tool: prepared.definition.name, timeout_ms: timeoutMs, blocked_ms: elapsedMs },
+        )
+      }
+      const durationMs = elapsedMs
       const content = canonicalJson(value === undefined ? null : value)
       return {
         call_id: prepared.call.id,
@@ -578,6 +644,20 @@ export class ToolsService extends Service {
    * for ordinary tool-level failures) and always audited in `llm_steps`.
    */
   async execute(call: ToolCallRequest, options: ToolExecuteOptions = {}): Promise<ToolResult> {
+    let release!: () => void
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate
+    })
+    this.inFlight.add(gate)
+    try {
+      return await this.executeInternal(call, options)
+    } finally {
+      this.inFlight.delete(gate)
+      release()
+    }
+  }
+
+  private async executeInternal(call: ToolCallRequest, options: ToolExecuteOptions = {}): Promise<ToolResult> {
     const startedAt = this.now()
     const toolsVersion = this.toolsVersion()
     const policy = this.policy
@@ -588,6 +668,33 @@ export class ToolsService extends Service {
       MIN_MAX_RESULT_BYTES,
       MAX_MAX_RESULT_BYTES,
     )
+    const deadlineAt = startedAt + timeoutMs
+    const remainingBudgetMs = (): number => Math.max(0, deadlineAt - this.now())
+    const timeoutError = (): AntibodyError =>
+      new AntibodyError(
+        'E_TOOL_TIMEOUT',
+        `tool "${initialName}" timed out after ${timeoutMs}ms`,
+        { tool: initialName, timeout_ms: timeoutMs },
+      )
+    const raceBudget = async <T>(promise: Promise<T>): Promise<T> => {
+      const remaining = remainingBudgetMs()
+      if (remaining <= 0) throw timeoutError()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(timeoutError()), remaining)
+            if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+              ;(timer as { unref?: () => void }).unref?.()
+            }
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    }
+    let denialPhase: 'pre' | 'execute' | 'post' | null = null
 
     const callId = typeof call.id === 'string' ? call.id : ''
     const initialName = typeof call.name === 'string' ? call.name : ''
@@ -628,7 +735,9 @@ export class ToolsService extends Service {
         case_id: typeof call.case_id === 'string' ? call.case_id : '',
         ...(typeof call.run_id === 'string' ? { run_id: call.run_id } : {}),
       }
-      const working = await this.ctx.waterfall('tools/pre-execute', safeCall, () => safeCall)
+      const working = await raceBudget(
+        Promise.resolve().then(() => this.ctx.waterfall('tools/pre-execute', safeCall, () => safeCall)),
+      )
       calledName = typeof working.name === 'string' ? working.name : initialName
       const argInfo = tryParseArgs(working.arguments)
       argsDigest = argInfo.digest
@@ -639,12 +748,18 @@ export class ToolsService extends Service {
       argsDigest = digestObject(prepared.args)
 
       const preparedRef = prepared
-      const executed = await this.ctx.waterfall('tools/execute', prepared.call, () =>
-        this.runWithTimeout(preparedRef, timeoutMs, options.signal),
+      const executed = await raceBudget(
+        Promise.resolve().then(() =>
+          this.ctx.waterfall('tools/execute', preparedRef.call, () =>
+            this.runWithTimeout(preparedRef, Math.max(1, remainingBudgetMs()), options.signal),
+          ),
+        ),
       )
       rawResult = executed
+      if (!rawResult.ok && rawResult.error_code === 'E_TOOL_DENIED') denialPhase = 'execute'
     } catch (error) {
       const err = this.normalizeGuardError(error)
+      if (err.code === 'E_TOOL_DENIED') denialPhase = 'pre'
       rawResult = errorResult(err.code, err.message)
     }
 
@@ -652,10 +767,13 @@ export class ToolsService extends Service {
     let finalResult: ToolResult
     try {
       const safeRaw = this.finalizeResult(rawResult, maxResultBytes)
-      const post = await this.ctx.waterfall('tools/post-execute', safeRaw, () => safeRaw)
+      const post = await raceBudget(
+        Promise.resolve().then(() => this.ctx.waterfall('tools/post-execute', safeRaw, () => safeRaw)),
+      )
       finalResult = this.finalizeResult(post, maxResultBytes)
     } catch (error) {
-      const err = this.normalizeExecutionError(error)
+      const err = this.normalizeGuardError(error)
+      if (err.code === 'E_TOOL_DENIED') denialPhase = denialPhase ?? 'post'
       finalResult = this.finalizeResult(errorResult(err.code, err.message), maxResultBytes)
     }
 
@@ -671,33 +789,47 @@ export class ToolsService extends Service {
       : finalResult.error_code === 'E_TOOL_TIMEOUT'
         ? 'timeout'
         : finalResult.error_code === 'E_TOOL_DENIED'
-          ? 'denied'
+          ? denialPhase === 'execute'
+            ? 'scope_denied'
+            : 'denied'
           : 'error'
 
     const usage = {
       result_bytes: finalResult.bytes ?? Buffer.byteLength(finalResult.content, 'utf8'),
       truncated: finalResult.truncated === true,
       redacted: finalResult.redacted === true,
+      ...(finalResult.error_code === 'E_TOOL_DENIED'
+        ? { denial_phase: denialPhase ?? 'pre' }
+        : {}),
     }
 
-    this.ctx.store.insertLlmStep({
-      case_id: auditCaseId,
-      analysis_id: options.analysisId ?? null,
-      run_id: auditRunId,
-      step: options.step ?? null,
-      kind: 'tool_call',
-      prompt_version: policy?.prompt_version ?? null,
-      tools_version: toolsVersion,
-      request_hash: null,
-      tool_name: calledName.length > 0 ? calledName : null,
-      tool_version: definition?.version ?? null,
-      tool_args_digest: argsDigest,
-      tool_status: status,
-      usage,
-      latency_ms: durationMs,
-      finish_reason: null,
-      error_code: finalResult.error_code ?? null,
-    })
+    const auditToolName = calledName.length > 0 ? calledName.slice(0, 128) : null
+    try {
+      this.ctx.store.insertLlmStep({
+        case_id: auditCaseId,
+        analysis_id: options.analysisId ?? null,
+        run_id: auditRunId,
+        step: options.step ?? null,
+        kind: 'tool_call',
+        prompt_version: policy?.prompt_version ?? null,
+        tools_version: toolsVersion,
+        request_hash: null,
+        tool_name: auditToolName,
+        tool_version: definition?.version ?? null,
+        tool_args_digest: argsDigest,
+        tool_status: status,
+        usage,
+        latency_ms: durationMs,
+        finish_reason: null,
+        error_code: finalResult.error_code ?? null,
+      })
+    } catch (error) {
+      // Audit write failures are surfaced explicitly on the result and through
+      // lastAuditError() instead of discarding the tool outcome or hiding it.
+      const message = error instanceof Error ? error.message : String(error)
+      this.lastAuditError = `tool_call audit failed for ${auditToolName ?? 'unknown tool'}: ${message}`
+      finalResult = { ...finalResult, audit_error: this.lastAuditError }
+    }
 
     return finalResult
   }

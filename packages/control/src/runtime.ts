@@ -231,7 +231,14 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
           ...(options.record !== undefined ? { record: options.record } : {}),
         })
         .then(() => null)
-        .catch(() => null)
+        .catch((error: unknown) => {
+          try {
+            handle.ctx.control.noteRuntimeError(error)
+          } catch {
+            // recording the runtime error must not mask shutdown/original failure
+          }
+          return null
+        })
     }
   } catch (error) {
     await stopLive()

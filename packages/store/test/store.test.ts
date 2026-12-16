@@ -1,3 +1,5 @@
+import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { Context } from 'cordis'
 import { describe, expect, it } from 'vitest'
 import { AntibodyError, type AntibodyEvent } from '@antibody/core'
@@ -459,6 +461,32 @@ describe('SQLite store: full v1 table seam smoke test', () => {
       expect(store.countEvents()).toBe(0)
     } finally {
       store.close()
+    }
+  })
+})
+
+describe('N14 store hardening (M-2)', () => {
+  it('tightens a pre-existing data directory to 0700 and DB/WAL/SHM files to 0600', () => {
+    const temp = createTempDataDir()
+    try {
+      const dataDir = join(temp.path, 'data')
+      mkdirSync(dataDir, { recursive: true })
+      chmodSync(dataDir, 0o755)
+      const store = openStore({ dataDir })
+      try {
+        store.insertEvents(attackEvents)
+        const mode = (file: string): number => statSync(file).mode & 0o777
+        expect(mode(dataDir)).toBe(0o700)
+        expect(mode(join(dataDir, 'antibody.db'))).toBe(0o600)
+        for (const suffix of ['-wal', '-shm']) {
+          const file = join(dataDir, `antibody.db${suffix}`)
+          if (existsSync(file)) expect(mode(file), file).toBe(0o600)
+        }
+      } finally {
+        store.close()
+      }
+    } finally {
+      temp.cleanup()
     }
   })
 })

@@ -241,6 +241,11 @@ describe('negative samples rejected by both JSON Schema and zod', () => {
       ['bad exe_sha256', (e) => (e.process.exe_sha256 = 'abc')],
       ['file.access without file', (e) => { e.kind = 'file.access'; delete e.file; delete e.net }],
       ['net.connect without net', (e) => { e.kind = 'net.connect'; delete e.net; delete e.file }],
+      ['argv too many items', (e) => { e.process.argv = Array.from({ length: 257 }, () => 'x') }],
+      ['argv item too long', (e) => { e.process.argv = ['x'.repeat(4097)] }],
+      ['file path too long', (e) => { e.file = { path: `/${'a'.repeat(4096)}`, op: 'open', flags: [] } }],
+      ['labels too many keys', (e) => { e.labels = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, 'v'])) }],
+      ['label value too long', (e) => { e.labels = { note: 'x'.repeat(1025) } }],
     ]
     for (const [label, mutate] of cases) {
       const draft = clone(valid)

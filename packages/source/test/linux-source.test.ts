@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -462,6 +463,53 @@ describe('SourceLinux sidecar lifecycle, protocol and recording (N10 / A1)', () 
       expect(parseCollectorLine('{"bad":true}')).toMatchObject({ ok: false })
       await source.stop()
     } finally {
+      dir.cleanup()
+    }
+  })
+})
+
+describe('N14 collector child environment (L-3)', () => {
+  it('spawns the native collector with a minimal env excluding LLM/API keys', async () => {
+    const dir = createTempDataDir()
+    const previousLlm = process.env.ANTIBODY_LLM_API_KEY
+    const previousOpenai = process.env.OPENAI_API_KEY
+    process.env.ANTIBODY_LLM_API_KEY = 'llm-secret-value'
+    process.env.OPENAI_API_KEY = 'openai-secret-value'
+    let capturedEnv: NodeJS.ProcessEnv | undefined
+    let capturedArgs: readonly string[] | undefined
+    const spawnImpl = ((bin: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+      capturedEnv = (options as { env?: NodeJS.ProcessEnv } | undefined)?.env
+      capturedArgs = args
+      return spawn(bin, args as string[], options)
+    }) as unknown as typeof spawn
+    try {
+      const btfPath = writeBtf(dir.path)
+      const script = writeFakeCollector(dir.path, liveMessages())
+      const source = new SourceLinux(
+        linuxOptions(dir.path, script, btfPath, {
+          spawnImpl,
+          env: {
+            CUSTOM_SAFE: '1',
+            ANTIBODY_LLM_API_KEY: 'override-secret',
+            OPENAI_API_KEY: 'override-openai',
+          },
+        }),
+      )
+      await source.start()
+      await waitFor(() => source.collectorVersion === '0.1.0-test')
+      expect(capturedEnv).toBeDefined()
+      expect(capturedArgs).toBeDefined()
+      expect(capturedEnv!.ANTIBODY_LLM_API_KEY).toBeUndefined()
+      expect(capturedEnv!.OPENAI_API_KEY).toBeUndefined()
+      expect(capturedEnv!.CUSTOM_SAFE).toBe('1')
+      expect(JSON.stringify(capturedEnv)).not.toContain('secret')
+      expect(capturedEnv!.PATH).toBe(process.env.PATH)
+      await source.stop()
+    } finally {
+      if (previousLlm === undefined) delete process.env.ANTIBODY_LLM_API_KEY
+      else process.env.ANTIBODY_LLM_API_KEY = previousLlm
+      if (previousOpenai === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = previousOpenai
       dir.cleanup()
     }
   })

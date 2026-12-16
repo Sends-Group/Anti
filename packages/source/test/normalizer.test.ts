@@ -221,3 +221,64 @@ describe('Normalizer: schema validation and error codes', () => {
     expect(catchError(() => nonObject('nope')).code).toBe('E_TRACE_INVALID')
   })
 })
+
+describe('Normalizer: N14 metadata redaction and schema name checks', () => {
+  it('H-1: scrubs credentials from argv, exe, cwd, path and labels', () => {
+    const raw = baseRawEvent({
+      process: {
+        pid: 777,
+        ppid: 1,
+        uid: 1000,
+        exe: '/usr/bin/curl?api_key=SECRET',
+        exe_sha256: 'a'.repeat(64),
+        argv: [
+          'curl',
+          '-H',
+          'Authorization: Bearer SECRET',
+          '--url=https://host/?api_key=SECRET',
+        ],
+        cwd: '/tmp/?token=SECRET',
+        start_time_ticks: 777,
+      },
+      kind: 'file.access',
+      file: {
+        path: '/home/alice/.ssh/id_rsa?api_key=SECRET',
+        op: 'read',
+        flags: ['O_RDONLY'],
+      },
+      labels: {
+        note: 'Authorization: Bearer SECRET',
+        password: 'SECRET',
+        plain: 'api_key=SECRET',
+      },
+    })
+    const event = normalizeEvent(raw)
+    const json = serializeEvent(event)
+    expect(json).not.toContain('SECRET')
+    expect(event.process.exe).toContain('api_key=***')
+    expect(event.process.cwd).toContain('token=***')
+    expect(event.process.argv).toEqual([
+      'curl',
+      '-H',
+      'Authorization: ***',
+      '--url=https://host/?api_key=***',
+    ])
+    expect(event.file?.path).toContain('api_key=***')
+    expect(event.labels).toEqual({
+      note: 'Authorization: ***',
+      password: '***',
+      plain: 'api_key=***',
+    })
+  })
+
+  it('L-4: rejects prototype-chain schema names with E_SCHEMA_UNSUPPORTED', () => {
+    for (const schema of [
+      'antibody.constructor.v1',
+      'antibody.__proto__.v1',
+      'antibody.toString.v1',
+    ]) {
+      const raw = baseRawEvent({ schema })
+      expect(catchError(() => normalizeEvent(raw)).code, schema).toBe('E_SCHEMA_UNSUPPORTED')
+    }
+  })
+})

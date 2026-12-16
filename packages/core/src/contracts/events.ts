@@ -4,7 +4,6 @@ import {
   hostIdSchema,
   nonEmpty,
   nonNegInt,
-  processSnapshotSchema,
   sha256Schema,
   timestampSchema,
   traceIdSchema,
@@ -16,10 +15,37 @@ export const endpointSchema = z.object({
 })
 export type NetworkEndpoint = z.infer<typeof endpointSchema>
 
+export const EVENT_METADATA_LIMITS = {
+  exe: 4096,
+  cwd: 4096,
+  path: 4096,
+  argvItems: 256,
+  argvItem: 4096,
+  flagsItems: 64,
+  flagItem: 64,
+  labelKeys: 64,
+  labelValue: 1024,
+} as const
+
+const eventProcessSnapshotSchema = z.object({
+  pid: nonNegInt,
+  ppid: nonNegInt,
+  uid: nonNegInt,
+  exe: nonEmpty.max(EVENT_METADATA_LIMITS.exe),
+  exe_sha256: sha256Schema,
+  argv: z
+    .array(z.string().max(EVENT_METADATA_LIMITS.argvItem))
+    .max(EVENT_METADATA_LIMITS.argvItems),
+  cwd: nonEmpty.max(EVENT_METADATA_LIMITS.cwd),
+  start_time_ticks: nonNegInt,
+})
+
 export const eventFileSchema = z.object({
-  path: nonEmpty,
+  path: nonEmpty.max(EVENT_METADATA_LIMITS.path),
   op: z.enum(FILE_OPS),
-  flags: z.array(z.string()),
+  flags: z
+    .array(z.string().max(EVENT_METADATA_LIMITS.flagItem))
+    .max(EVENT_METADATA_LIMITS.flagsItems),
   file_sha256: sha256Schema.optional(),
   size: nonNegInt.optional(),
 })
@@ -42,10 +68,15 @@ export const eventSchema = z
     host: hostIdSchema,
     collector: nonEmpty,
     kind: z.enum(EVENT_KINDS),
-    process: processSnapshotSchema,
+    process: eventProcessSnapshotSchema,
     file: eventFileSchema.optional(),
     net: eventNetSchema.optional(),
-    labels: z.record(z.string(), z.string()).optional(),
+    labels: z
+      .record(z.string(), z.string().max(EVENT_METADATA_LIMITS.labelValue))
+      .refine((value) => Object.keys(value).length <= EVENT_METADATA_LIMITS.labelKeys, {
+        message: `labels must have at most ${EVENT_METADATA_LIMITS.labelKeys} entries`,
+      })
+      .optional(),
     trace: z
       .object({
         trace_id: traceIdSchema,

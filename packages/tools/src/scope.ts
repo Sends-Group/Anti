@@ -48,7 +48,11 @@ export function toIsoMs(ms: number): string {
   return new Date(ms).toISOString()
 }
 
-export function buildScopeWindow(caseRecord: AntibodyCase, extensionMsRaw: unknown): ToolScopeWindow {
+export function buildScopeWindow(
+  caseRecord: AntibodyCase,
+  extensionMsRaw: unknown,
+  binding: { traceId?: string | null; host?: string | null } = {},
+): ToolScopeWindow {
   const windowStartMs = parseTimestampMs(caseRecord.window.start, 'case.window.start')
   const windowEndMs = parseTimestampMs(caseRecord.window.end, 'case.window.end')
   const extensionMs = clampInt(extensionMsRaw, DEFAULT_SCOPE_EXTENSION_MS, 0, MAX_SCOPE_EXTENSION_MS)
@@ -65,6 +69,8 @@ export function buildScopeWindow(caseRecord: AntibodyCase, extensionMsRaw: unkno
     allowed_end_ms: allowedEndMs,
     extension_ms: extensionMs,
     max_extension_ms: MAX_SCOPE_EXTENSION_MS,
+    trace_id: binding.traceId ?? caseRecord.trace_id ?? null,
+    host: binding.host ?? null,
   }
 }
 
@@ -105,12 +111,23 @@ export interface ScanResult {
   events: AntibodyEvent[]
   scanned: number
   exhausted: boolean
+  /** True when the hard scan cap was reached before the range was exhausted. */
+  truncated: boolean
+}
+
+export interface ScanCursor {
+  ts: string
+  seq: number | null
+  event_id: string
 }
 
 /**
- * Bounded scan over stored events in a time range (ascending time order).
- * Chunks read-only queries so memory stays bounded; stops once `collectLimit`
- * matches are collected or the hard scan cap is reached.
+ * Bounded scan over stored events in a time range (ascending total order
+ * `(ts, seq, event_id)`). Chunked SQL keyset pagination pushes the time lower
+ * bound and cursor into SQLite so pages beyond the scan cap are still reachable
+ * on the next page. Stops once `collectLimit` matches are collected or the hard
+ * scan cap is reached (`truncated=true` when the cap stopped the scan before
+ * the range was exhausted).
  */
 export function scanEvents(
   store: Store,
@@ -119,6 +136,9 @@ export function scanEvents(
     to: string
     kind?: EventKind
     pid?: number
+    trace_id?: string
+    host?: string
+    after?: ScanCursor
     collectLimit?: number
     maxScan?: number
   },
@@ -135,33 +155,60 @@ export function scanEvents(
   }
   if (options.kind !== undefined) base.kind = options.kind
   if (options.pid !== undefined) base.pid = options.pid
+  if (options.trace_id !== undefined && options.trace_id !== null) base.trace_id = options.trace_id
 
   const events: AntibodyEvent[] = []
   let scanned = 0
-  let offset = 0
   let exhausted = false
+  let truncated = false
+  let after: ScanCursor | undefined = options.after
+
   while (scanned < maxScan && events.length < collectLimit) {
     const pageSize = Math.min(1000, maxScan - scanned)
-    const result = store.queryEvents({ ...base, limit: pageSize, offset })
+    const result = store.queryEvents({
+      ...base,
+      limit: pageSize,
+      ...(after !== undefined ? { after: { ts: after.ts, seq: after.seq, event_id: after.event_id } } : {}),
+    })
     const page = result.events
     if (page.length === 0) {
       exhausted = true
       break
     }
+    let consumedAllPage = true
     for (const event of page) {
       scanned += 1
+      if (options.host !== undefined && options.host !== null && event.host !== options.host) {
+        if (events.length >= collectLimit) {
+          consumedAllPage = false
+          break
+        }
+        continue
+      }
       if (!predicate || predicate(event)) {
         events.push(event)
-        if (events.length >= collectLimit) break
+        if (events.length >= collectLimit) {
+          consumedAllPage = false
+          break
+        }
       }
     }
-    offset += page.length
+    const last = page[page.length - 1]!
+    after = { ts: last.ts, seq: last.trace?.seq ?? null, event_id: last.event_id }
     if (page.length < pageSize) {
       exhausted = true
       break
     }
+    if (!consumedAllPage) {
+      // Stopped because collectLimit was reached; caller can page with cursor.
+      break
+    }
+    if (scanned >= maxScan) {
+      truncated = true
+    }
   }
-  return { events, scanned, exhausted }
+
+  return { events, scanned, exhausted, truncated }
 }
 
 export function isEventKind(value: unknown): value is EventKind {

@@ -134,6 +134,9 @@ class TriageShutdownError extends Error {
 
 const MAX_REPAIR_ATTEMPTS = 1
 const MAX_COMPLETED_RECENT = 1000
+const MAX_TOOL_CALLS_PER_RESPONSE = 8
+const MAX_TOTAL_TOOL_CALLS = 32
+const MAX_TOOL_NAME_AUDIT_LENGTH = 128
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -251,7 +254,7 @@ export class TriageService extends Service {
         if (!this.disposed) this.start()
       })
       if (this.autoStart) this.start()
-      return () => {
+      return async () => {
         this.disposed = true
         this.running = false
         this.lifecycleAbort.abort()
@@ -262,6 +265,10 @@ export class TriageService extends Service {
         this.known.clear()
         this.pendingExchanges.clear()
         this.notifyIdle()
+        // Graceful shutdown: wait for in-flight triage/tool work to settle
+        // before dependent services (tools/store) are disposed.
+        const active = [...this.inFlight.values()]
+        if (active.length > 0) await Promise.allSettled(active)
       }
     }, 'triage-agent-worker')
   }
@@ -740,6 +747,12 @@ export class TriageService extends Service {
 
         if (hasToolCalls) {
           const toolCalls = response!.toolCalls!
+          if (toolCalls.length > MAX_TOOL_CALLS_PER_RESPONSE) {
+            throw new BudgetExhaustedError('tool_rounds')
+          }
+          if (toolCallCount + toolCalls.length > MAX_TOTAL_TOOL_CALLS) {
+            throw new BudgetExhaustedError('tool_rounds')
+          }
           if (toolRounds >= maxToolRounds) throw new BudgetExhaustedError('tool_rounds')
           toolRounds += 1
           messages.push({
@@ -785,6 +798,18 @@ export class TriageService extends Service {
                 content: canonicalJson({ error: { code, message: 'tool execution failed' } }),
                 error_code: code,
               }
+              // The tool service normally audits every call, but if execution
+              // itself threw (e.g. store/audit failure) record the synthetic
+              // tool_call outcome here so the audit trail has no gap.
+              this.auditSyntheticToolCall({
+                caseId,
+                analysisId: aiAnalysisId,
+                runId,
+                step: llmCalls,
+                toolName: call.name,
+                toolStatus: code === 'E_TOOL_TIMEOUT' ? 'timeout' : code === 'E_TOOL_DENIED' ? 'denied' : 'error',
+                errorCode: code,
+              })
             }
             messages.push({
               role: 'tool',
@@ -792,14 +817,23 @@ export class TriageService extends Service {
               toolCallId: call.id,
               content: sanitizeToolContentForModel(result.content),
             })
+            const toolStepStatus = result.ok
+              ? result.truncated
+                ? 'truncated'
+                : 'ok'
+              : result.error_code === 'E_TOOL_TIMEOUT'
+                ? 'timeout'
+                : result.error_code === 'E_TOOL_DENIED'
+                  ? 'denied'
+                  : 'error'
             this.emitAgentStep({
               case_id: caseId,
               analysis_id: aiAnalysisId,
               run_id: runId,
               step: llmCalls,
               kind: 'tool_call',
-              tool_names: [call.name],
-              status: result.ok ? (result.truncated ? 'truncated' : 'ok') : 'denied',
+              tool_names: [String(call.name).slice(0, MAX_TOOL_NAME_AUDIT_LENGTH)],
+              status: toolStepStatus,
               error_code: result.error_code ?? null,
             })
           }
@@ -1179,6 +1213,40 @@ export class TriageService extends Service {
       finish_reason: row.finish_reason,
       error_code: row.error_code,
     })
+  }
+
+  private auditSyntheticToolCall(input: {
+    caseId: string
+    analysisId: string | null
+    runId: string
+    step: number
+    toolName: string
+    toolStatus: string
+    errorCode: string | null
+  }): void {
+    const toolName = input.toolName.length > 0 ? input.toolName.slice(0, MAX_TOOL_NAME_AUDIT_LENGTH) : null
+    try {
+      this.store.insertLlmStep({
+        case_id: input.caseId,
+        analysis_id: input.analysisId,
+        run_id: input.runId,
+        step: input.step,
+        kind: 'tool_call',
+        prompt_version: null,
+        tools_version: null,
+        request_hash: null,
+        tool_name: toolName,
+        tool_version: toolName !== null ? (this.ctx.tools.getTool(toolName)?.version ?? null) : null,
+        tool_args_digest: null,
+        tool_status: input.toolStatus,
+        usage: { synthetic: true },
+        latency_ms: 0,
+        finish_reason: null,
+        error_code: input.errorCode,
+      })
+    } catch (error) {
+      this.lastError = `tool_call audit failed: ${errorMessage(error)}`
+    }
   }
 
   private insertFallbackAudit(input: {

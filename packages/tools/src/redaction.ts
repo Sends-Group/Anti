@@ -7,9 +7,10 @@ import {
 } from '@antibody/core'
 
 /**
- * Keys that would carry file contents / raw file bytes if any caller or
- * tampered store record ever provided them. Tool results must stay metadata
- * only, so these are stripped recursively before the result reaches the model.
+ * Keys that would carry file contents / raw file bytes / environment or
+ * subprocess output if any caller or tampered store record ever provided
+ * them. Tool results must stay metadata only, so these are stripped
+ * recursively before the result reaches the model.
  */
 export const FORBIDDEN_RESULT_KEYS: ReadonlySet<string> = new Set([
   'content',
@@ -21,24 +22,24 @@ export const FORBIDDEN_RESULT_KEYS: ReadonlySet<string> = new Set([
   'buffer',
   'data',
   'raw',
+  'stdout',
+  'stderr',
+  'env',
+  'payload',
+  'text',
+  '__proto__',
+  'constructor',
+  'prototype',
 ])
 
 const FLAG_ASSIGN = /(^|[\s;,"'(\[{])(--?[A-Za-z][A-Za-z0-9_-]*)=([^\s;,"')\]}]+)/g
-const FLAG_VALUE = /(^|[\s;,"'(\[{])(--?[A-Za-z][A-Za-z0-9_-]*)([ \t]+)([^\s;,"')\]}]+)/g
 
-/** Redact sensitive flags / `KEY=VALUE` secrets from a single output string. */
+/** Redact sensitive flags / `KEY=VALUE` secrets / headers from a single output string. */
 export function redactToolString(value: string): string {
   if (value.length === 0) return value
   let out = redactText(value)
   out = out.replace(FLAG_ASSIGN, (match, prefix: string, flag: string) =>
     isSensitiveFlag(flag) ? `${prefix}${flag}=${REDACTED_VALUE}` : match,
-  )
-  out = out.replace(
-    FLAG_VALUE,
-    (match, prefix: string, flag: string, ws: string, val: string) => {
-      if (!isSensitiveFlag(flag) || val.startsWith('-')) return match
-      return `${prefix}${flag}${ws}${REDACTED_VALUE}`
-    },
   )
   return out
 }
@@ -51,6 +52,15 @@ export interface SanitizeResult {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
 }
 
 function sanitizeNode(value: unknown, stripped: string[]): { value: unknown; changed: boolean } {
@@ -66,11 +76,12 @@ function sanitizeNode(value: unknown, stripped: string[]): { value: unknown; cha
       return { value: redacted, changed }
     }
     let changed = false
-    const out = value.map((item) => {
+    const out: unknown[] = []
+    for (const item of value) {
       const nested = sanitizeNode(item, stripped)
       changed = changed || nested.changed
-      return nested.value
-    })
+      out.push(nested.value)
+    }
     return { value: out, changed }
   }
   if (isPlainObject(value)) {
@@ -82,15 +93,16 @@ function sanitizeNode(value: unknown, stripped: string[]): { value: unknown; cha
         changed = true
         continue
       }
-      if (isSensitiveKey(key) && (typeof rawValue === 'string' || typeof rawValue === 'number')) {
-        const replacement = REDACTED_VALUE
-        if (rawValue !== replacement) changed = true
-        out[key] = replacement
+      if (isSensitiveKey(key)) {
+        // Sensitive keys are redacted regardless of value shape (string,
+        // number, boolean, array or nested object) so secrets never leak.
+        if (rawValue !== REDACTED_VALUE) changed = true
+        setOwn(out, key, REDACTED_VALUE)
         continue
       }
       const nested = sanitizeNode(rawValue, stripped)
       changed = changed || nested.changed
-      out[key] = nested.value
+      setOwn(out, key, nested.value)
     }
     return { value: out, changed }
   }
