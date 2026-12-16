@@ -9,10 +9,11 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
 
 - Architecture SSOT: workspace doc *Antibody V1 架构设计：AI 驱动、Cordis 插件化与 MVP 契约* (v2, rev 3)
 - Requirements SSOT: workspace doc *Antibody V1 需求分析* (v2, rev 2)
-- This repository is at **N5 (SEND-19)**: on top of the N1 skeleton (SEND-15), N2 store/event
-  pipeline (SEND-16), N3 baselines/signals/Cases (SEND-18) and N4 LLM seam (SEND-17), it ships
-  the fixed read-only tool registry, model-facing schemas, `tools_version` fingerprint,
-  pre-execute/execute/post-execute waterfall pipeline and call audit.
+- This repository is at **N6 (SEND-20)**: on top of the N1 skeleton (SEND-15), N2 store/event
+  pipeline (SEND-16), N3 baselines/signals/Cases (SEND-18), N4 LLM seam (SEND-17) and N5 fixed
+  read-only tools (SEND-19), it ships the persistent Triage Agent queue worker, `prompt/collect`
+  assembly, bounded agent loop, Verdict.v1 validation + repair retry, non-AI degraded fallback,
+  deterministic memory-suppression gate/precedent hints, `llm_steps` audit and `agent/step` events.
 
 ## What N1 ships
 
@@ -72,6 +73,56 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   invalid baseline preservation, attack Case/fixture match, signal switches/globs/`trusted_exes`,
   window split/EOF flush, redaction, no LLM audit rows) and
   `packages/cli/test/baseline-cli.test.ts` (A1/A2 flows through the CLI).
+
+## What N6 ships (SEND-20)
+
+- **Persistent queue worker (`ctx.triage`)**: consumes persisted `queued` Cases in order with
+  default concurrency 1; `start()` enables the background worker (also triggered by `agent/ready`)
+  and `drain()` processes the persistent queue plus scheduled work to completion for replay. The
+  `case/created` listener only schedules work synchronously, so model latency never blocks event
+  ingestion (`status()` exposes `running/active/pending/queued/max_active/processed/last_error`).
+- **`prompt/collect` waterfall assembly**: loads `prompts/<prompt_version>.md` (generic, no fixture
+  sample strings), appends the policy/action availability section, required output schema and a
+  human-authored memory precedent section (when `retrievePrecedents(case)` returns hints), then
+  lets `prompt/collect` listeners add/override sections. The user message wraps the model-visible
+  Case projection (volatile `run_id` omitted for deterministic replay) between
+  `<<<UNTRUSTED_EVENT_DATA>>>` and `<<<END_UNTRUSTED_EVENT_DATA>>>`.
+- **Bounded agent loop**: `temperature: 0`, per-Case budgets from policy (`max_steps`,
+  `max_tool_rounds`, `token_budget`, `case_deadline_ms`), `AbortSignal` wired to both LLM calls and
+  tool execution, fixed read-only tools via `ctx.tools.modelSchemas('triage')` /
+  `ctx.tools.execute(...)`. Tool denials (`E_TOOL_DENIED`) are returned to the model and audited;
+  budget/step/tool-round/token/deadline limits stop the loop deterministically (no infinite loop).
+- **Verdict.v1 validation + one repair retry**: validates candidate fields/enums, rejects
+  model-supplied runtime metadata (`analysis_id`, `model_meta`, `verdict_hash`, target fields…),
+  checks every `evidence_refs` event/memory exists and lies inside the bounded Case scope, enforces
+  suspicious/malicious event evidence and action invariants (`none`/`block_process`), then fills
+  runtime `model_meta`, usage/latency/steps and deterministic `verdict_hash` (normalized
+  case/origin/verdict/severity/confidence/sorted evidence ids/action/model versions; ignores free
+  text, time, run and analysis ids). Invalid output gets one repair turn; a second failure degrades.
+- **Degraded fallback (`degraded_fallback`)**: model unavailable/timeout/invalid output after retry,
+  budget exhaustion or open circuit produces a deterministic non-AI verdict (`ai_generated=false`,
+  `model_meta=null`, `verdict=suspicious`, confidence `0.3`, severity high for sensitive access +
+  non-baseline egress else medium, `recommended_action=notify` only, never `block_process`) citing
+  only real trigger signal events. `status.llm` becomes degraded and the next successful call
+  restores `available` (AI path). Cassette miss/mismatch and config/prompt errors stay hard failures
+  (`case.status=error`, error rethrown) instead of degrading.
+- **Memory integration hooks**: before any LLM call `ctx.memory.checkSuppression(case)` (when
+  implemented by N8) is honored deterministically: `memory_suppression` verdict (`suppressed`,
+  `info`, confidence `1`, action `none`, `model_meta=null`), `evidence_refs` citing the memory id,
+  Case `suppressed`/`suppressed_by`, zero LLM calls and zero `llm_steps`. Non-suppressed Cases call
+  `ctx.memory.retrievePrecedents(case)` and persist/attach `memory_hints` for prompt citation.
+- **Full audit + events**: `llm_steps` rows for every `llm_request`, `tool_call` (via N5), one
+  `validation_retry`, and `fallback`; `verdict/created` emitted for all three origins and typed
+  `agent/step` progress events emitted for requests/tools/validation retries/fallback/verdict.
+- **Replay drain + CLI**: `replayTrace` accepts optional `cassette` and `drain` options; CLI
+  `antibody replay <trace> --cassette <file> --drain` loads an offline cassette and drains triage
+  (`fixtures/cassettes/attack-chain.cassette.json` re-recorded with the real N5 `tools_version`
+  and N6 request hashes).
+- **Tests**: `packages/triage/test/triage.test.ts` (A2 cassette attack + tool trace + real evidence
+  coverage, two-run hash/evidence stability, A3 step/tool/token/deadline budgets, repair retry,
+  fabricated reference/unauthorized action rejection, A7 degraded fallback + recovery + non-blocking
+  ingest, cassette miss hard failure, tool denial, memory suppression gate, prompt/collect waterfall
+  + precedents + memory refs, worker concurrency, dispose cleanup, candidate validation and hash).
 
 ## What N5 ships (SEND-19)
 
@@ -133,8 +184,8 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   `antibody events show <event_id>`, and `antibody doctor [--profile <p>] [--strict]` (exits 2
   when degraded). Replay is **ingest-only** in N2; triage/response wiring lands in N6–N9.
 
-Not yet implemented (owned by N6–N10): triage agent loop, alert/response
-executors, feedback/memory, UDS daemon, Linux collector sidecar.
+Not yet implemented (owned by N7–N10): alert/response executors,
+feedback/memory service, UDS daemon, Linux collector sidecar.
 
 ## Layout
 
@@ -158,7 +209,7 @@ pnpm test                        # vitest: contracts, fixtures, profiles, Cordis
 node packages/cli/dist/bin.js --help
 node packages/cli/dist/bin.js profile validate replay --config fixtures/configs/policy.replay.json
 node packages/cli/dist/bin.js baseline learn --from-trace fixtures/traces/clean.trace.ndjson --data-dir /tmp/antibody-demo
-node packages/cli/dist/bin.js replay fixtures/traces/attack.trace.ndjson --data-dir /tmp/antibody-demo
+node packages/cli/dist/bin.js replay fixtures/traces/attack.trace.ndjson --data-dir /tmp/antibody-demo --cassette fixtures/cassettes/attack-chain.cassette.json --drain
 node packages/cli/dist/bin.js cases list --data-dir /tmp/antibody-demo --status queued
 node packages/cli/dist/bin.js events list --data-dir /tmp/antibody-demo --kind file.access
 node packages/cli/dist/bin.js doctor --data-dir /tmp/antibody-demo --strict

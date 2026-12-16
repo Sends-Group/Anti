@@ -2,7 +2,7 @@
   "name": "@antibody/triage",
   "version": "0.1.0",
   "private": true,
-  "description": "Cordis `ctx.triage` service skeleton (prompt/agent loop/verdict in N6)",
+  "description": "Cordis `ctx.triage` service: prompt/collect, bounded Triage Agent loop, Verdict validation, degraded fallback, audit (N6)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,7 +16,12 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "@antibody/cases": "workspace:*",
     "@antibody/core": "workspace:*",
+    "@antibody/llm": "workspace:*",
+    "@antibody/policy": "workspace:*",
+    "@antibody/store": "workspace:*",
+    "@antibody/tools": "workspace:*",
     "cordis": "4.0.0-rc.15"
   }
 }

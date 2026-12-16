@@ -222,6 +222,7 @@ export interface Store {
   insertCase(row: CaseRow): void
   getCase(caseId: string): CaseRow | null
   updateCaseStatus(caseId: string, status: string, extra?: Partial<Pick<CaseRow, 'suppressed_by' | 'degraded_reason'>>): void
+  updateCasePacket(caseId: string, packet: unknown): void
   listCases(status?: string, limit?: number): CaseRow[]
 
   insertAnalysis(row: AnalysisRow): void

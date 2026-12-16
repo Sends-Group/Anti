@@ -659,6 +659,10 @@ export class SqliteStore implements Store {
     this.run(`UPDATE cases SET ${sets.join(', ')} WHERE case_id = ?`, ...params)
   }
 
+  updateCasePacket(caseId: string, packet: unknown): void {
+    this.run('UPDATE cases SET packet_json = ? WHERE case_id = ?', JSON.stringify(packet), caseId)
+  }
+
   listCases(status?: string, limit = 100): CaseRow[] {
     const rows = status
       ? this.all<Record<string, unknown>>(

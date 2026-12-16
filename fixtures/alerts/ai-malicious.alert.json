@@ -99,7 +99,7 @@
     "provider": "openai-compatible",
     "model": "antibody-triage",
     "prompt_version": "triage-v1",
-    "tools_version": "tools-v1"
+    "tools_version": "tools-c14a1d1ddfbe0e66"
   },
   "redaction": {
     "applied": true,

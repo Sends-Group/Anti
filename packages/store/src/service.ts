@@ -155,6 +155,10 @@ export class StoreService extends Service implements Store {
     return this.db.listCases(status, limit)
   }
 
+  updateCasePacket(caseId: string, packet: unknown): void {
+    this.db.updateCasePacket(caseId, packet)
+  }
+
   insertAnalysis(row: AnalysisRow): void {
     this.db.insertAnalysis(row)
   }

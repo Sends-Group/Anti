@@ -298,12 +298,14 @@ export function createProgram(): Command {
   // -------------------------------------------------------------------------
   program
     .command('replay <trace>')
-    .description('validate a trace file and ingest its events into the local SQLite store (ingest-only)')
+    .description('validate a trace file and ingest its events into the local SQLite store (optionally drain triage)')
     .option('--data-dir <dir>', 'data directory (default ~/.local/share/antibody or $ANTIBODY_DATA_DIR)')
     .option('--ephemeral', 'use a temporary data directory that is removed after the run')
     .option('--record <file>', 'write the normalized events as a replayable trace file')
     .option('--batch-size <n>', 'events per ingest batch (default 256)')
     .option('--mode <mode>', 'learn (ingest only, no Cases) or detect (build queued Cases; default detect)')
+    .option('--cassette <file>', 'load an offline antibody.cassette.v1 file for cassette replay')
+    .option('--drain', 'after ingest, drain the persistent triage queue to completion (N6)')
     .action(
       async (
         traceFile: string,
@@ -313,6 +315,8 @@ export function createProgram(): Command {
           record?: string
           batchSize?: string
           mode?: string
+          cassette?: string
+          drain?: boolean
         },
       ) => {
         try {
@@ -324,6 +328,8 @@ export function createProgram(): Command {
             ...(options.record !== undefined ? { record: options.record } : {}),
             ...(batchSize !== undefined ? { batchSize } : {}),
             ...(options.mode !== undefined ? { mode: options.mode } : {}),
+            ...(options.cassette !== undefined ? { cassette: options.cassette } : {}),
+            drain: options.drain === true,
           })
           printJson({ ok: true, ...result })
         } catch (error) {

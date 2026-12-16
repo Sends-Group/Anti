@@ -30,6 +30,27 @@ import type {
  * Waterfall event signatures take `(payload, next)`; callers supply the terminal
  * callback as the last argument: `ctx.waterfall('prompt/collect', draft, () => draft)`.
  */
+export type AgentStepKind =
+  | 'llm_request'
+  | 'tool_call'
+  | 'validation_retry'
+  | 'fallback'
+  | 'verdict'
+  | 'memory_suppression'
+
+/** Bounded Triage Agent loop progress event (`agent/step`, N6). */
+export interface AgentStepEvent {
+  case_id: string
+  analysis_id: string | null
+  run_id: string
+  step: number
+  kind: AgentStepKind
+  status?: string
+  tool_names?: string[]
+  error_code?: string | null
+  degraded_reason?: string | null
+}
+
 declare module 'cordis' {
   interface Events {
     'event/ingested'(event: AntibodyEvent): void
@@ -58,6 +79,8 @@ declare module 'cordis' {
     ): ToolResult | Promise<ToolResult>
 
     'verdict/created'(verdict: Verdict): void | Promise<void>
+    /** Triage Agent step progress (llm request / tool call / repair / fallback / verdict). */
+    'agent/step'(step: AgentStepEvent): void
 
     'response/request'(
       request: ResponseRequest,

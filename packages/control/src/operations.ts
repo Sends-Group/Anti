@@ -21,6 +21,7 @@ import {
   type StoreDescription,
 } from '@antibody/store'
 import { loadTraceFile, type IngestSummary } from '@antibody/source'
+import type { TriageDrainResult } from '@antibody/triage'
 import { createProfileContext } from './profile.js'
 
 const TIMESTAMP_RE = new RegExp(PATTERNS.timestamp)
@@ -48,11 +49,16 @@ export interface ReplayRequest {
   batchSize?: number
   /** `learn` ingests without building Cases; `detect` (default) builds queued Cases. */
   mode?: string
+  /** Optional cassette file loaded into the replay profile before ingest/drain (offline replay). */
+  cassette?: string
+  /** When true, drain the persistent triage queue to completion after ingest (N6). */
+  drain?: boolean
 }
 
 export interface ReplayResult extends IngestSummary {
   data_dir: string
   ephemeral: boolean
+  triage?: TriageDrainResult
 }
 
 /**
@@ -83,12 +89,19 @@ export async function replayTrace(request: ReplayRequest): Promise<ReplayResult>
     dataDir,
   })
   try {
+    if (request.cassette !== undefined) {
+      handle.ctx.llm.loadCassette(resolve(request.cassette))
+    }
     const summary = await handle.ctx.sources.ingestTrace(tracePath, {
       record: recordPath,
       mode,
       ...(request.batchSize !== undefined ? { batchSize: request.batchSize } : {}),
     })
-    return { ...summary, data_dir: dataDir, ephemeral }
+    const triage =
+      request.drain === true
+        ? await handle.ctx.triage.drain()
+        : undefined
+    return { ...summary, data_dir: dataDir, ephemeral, ...(triage !== undefined ? { triage } : {}) }
   } finally {
     await handle.dispose().catch(() => undefined)
     if (ephemeral) {

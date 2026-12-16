@@ -8,7 +8,7 @@
   "degraded_reason": null,
   "verdict": "suppressed",
   "severity": "info",
-  "confidence": 1.0,
+  "confidence": 1,
   "reasoning": "Deterministic memory suppression gate matched an active human-authored suppression memory before any LLM call. No model was invoked and no alert is generated.",
   "evidence_refs": [
     {
@@ -18,8 +18,18 @@
     },
     {
       "kind": "event",
+      "id": "ev_1f95cdbe_00000001",
+      "why": "triggering deterministic signal SIG_WRITABLE_EXEC"
+    },
+    {
+      "kind": "event",
       "id": "ev_1f95cdbe_00000002",
-      "why": "triggering event recorded with the suppressed case"
+      "why": "triggering deterministic signal SIG_SENSITIVE_ACCESS"
+    },
+    {
+      "kind": "event",
+      "id": "ev_1f95cdbe_00000003",
+      "why": "triggering deterministic signal SIG_NONBASELINE_EGRESS"
     }
   ],
   "recommended_action": "none",
@@ -28,5 +38,5 @@
   "usage": null,
   "latency_ms": 2,
   "steps": 0,
-  "verdict_hash": "d1d19a39e08b98b6114f9f814507f5ff45f8ab20954c0c200c4e539b838d975d"
+  "verdict_hash": "1a931fa37d648d10d71f87b84c05240ba5aac56d9fdf2813555918ddb8f56954"
 }
