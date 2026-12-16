@@ -87,7 +87,11 @@ describe('pnpm monorepo skeleton', () => {
   })
 
   it('keeps runtime code free of external network clients and API key literals', () => {
-    // N1 skeleton must be offline-capable: no fetch/http imports in runtime packages.
+    // Offline-capable runtime: the single model endpoint seam
+    // (`packages/llm/src/openai.ts`, N4) is the only runtime source file allowed
+    // to call `fetch`. Every other source file must stay network-free, and no
+    // source file may import node:http/https/net or embed an API key literal.
+    const networkSeam = join(packagesDir, 'llm', 'src', 'openai.ts')
     const walk = (dir: string): string[] => {
       const out: string[] = []
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -101,15 +105,20 @@ describe('pnpm monorepo skeleton', () => {
       }
       return out
     }
+    const fetchCallers: string[] = []
     for (const dir of REQUIRED_PACKAGES) {
       for (const file of walk(join(packagesDir, dir, 'src'))) {
         const source = readFileSync(file, 'utf8')
-        expect(source, `${file} must not call fetch`).not.toMatch(/\bfetch\s*\(/)
+        if (/\bfetch\s*\(/.test(source)) fetchCallers.push(file)
+        if (file !== networkSeam) {
+          expect(source, `${file} must not call fetch`).not.toMatch(/\bfetch\s*\(/)
+        }
         expect(source, `${file} must not import node:http/https/net`).not.toMatch(
           /from\s+['"](?:node:)?(?:http|https|net)['"]/,
         )
         expect(source, `${file} must not contain an API key literal`).not.toMatch(/sk-[A-Za-z0-9]{16,}/)
       }
     }
+    expect(fetchCallers).toEqual([networkSeam])
   })
 })
