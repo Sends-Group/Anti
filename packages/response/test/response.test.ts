@@ -1080,3 +1080,46 @@ describe('OsExecutor guardrails (N7)', () => {
     }
   })
 })
+
+describe('response pre-execution alert lock (N9 hardening)', () => {
+  it('serializes concurrent handleVerdict for the same alert so OS block runs once (one alert/action/signal pair)', async () => {
+    const dir = tempDir()
+    const backend = new FakeOsBackend()
+    backend.procs.set(4242, subjectStat())
+    backend.onSignal = (pid, signal) => {
+      if (signal === 'SIGKILL') backend.procs.delete(pid)
+    }
+    const handle = await bootReplay(
+      dir.path,
+      {
+        response_mode: 'block',
+        block: { enabled: true, confirmed: true, min_severity: 'high', min_confidence: 0.8 },
+        replay: { actions: 'os' },
+      },
+      { osBackend: backend },
+    )
+    try {
+      await createAttackCase(handle, 'run_lock0001')
+      const verdict = verdictSchema.parse(readFixtureJson('verdicts', 'ai-malicious.verdict.json'))
+      const results = await Promise.all([
+        handle.ctx.response.handleVerdict(verdict),
+        handle.ctx.response.handleVerdict(verdict),
+        handle.ctx.response.handleVerdict(verdict),
+      ])
+      for (const alert of results) expect(alert?.alert_id).toBe(ALERT_ID)
+      expect(backend.signals).toEqual([
+        { pid: 4242, signal: 'SIGTERM' },
+        { pid: 4242, signal: 'SIGKILL' },
+      ])
+      expect(handle.ctx.store.listAlerts(10)).toHaveLength(1)
+      expect(handle.ctx.store.listResponseActions(ALERT_ID, 10)).toHaveLength(1)
+      expect(handle.ctx.response.status()).toMatchObject({
+        alerts_generated: 1,
+        executed: 1,
+        last_alert_id: ALERT_ID,
+      })
+    } finally {
+      await handle.dispose()
+    }
+  })
+})

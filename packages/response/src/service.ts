@@ -111,6 +111,7 @@ export class ResponseService extends Service {
   }
   private lastAlertId: string | null = null
   private lastError: string | null = null
+  private readonly alertLocks = new Map<string, Promise<void>>()
 
   constructor(ctx: Context, options: ResponseServiceOptions = {}) {
     super(ctx, 'response')
@@ -150,8 +151,9 @@ export class ResponseService extends Service {
   /**
    * Handle one `verdict/created` payload. Returns the persisted alert, or null
    * when the verdict must not generate an alert (benign, suppressed or another
-   * origin). Repeated calls for the same Case return the existing alert without
-   * side effects (`alerts.case_id UNIQUE` idempotency).
+   * origin). Repeated or concurrent calls for the same Case share one
+   * pre-execution lock: the same alert is claimed before any OS signal and the
+   * first result is persisted/replayed without duplicate side effects.
    */
   async handleVerdict(verdict: Verdict): Promise<Alert | null> {
     if (verdict.analysis_origin !== 'ai' && verdict.analysis_origin !== 'degraded_fallback') {
@@ -161,6 +163,33 @@ export class ResponseService extends Service {
       return null
     }
     const alertId = alertIdFor(verdict.case_id)
+    return this.withAlertLock(alertId, () => this.handleVerdictLocked(verdict, alertId))
+  }
+
+  /**
+   * Pre-execution placeholder/mutex for one alert id. The claim is taken
+   * synchronously before the first await, so a concurrent delivery waits for
+   * the first attempt to persist the alert + response action and then returns
+   * the recorded result instead of executing OS block again.
+   */
+  private async withAlertLock<T>(alertId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.alertLocks.get(alertId) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.catch(() => undefined).then(() => gate)
+    this.alertLocks.set(alertId, tail)
+    await previous.catch(() => undefined)
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.alertLocks.get(alertId) === tail) this.alertLocks.delete(alertId)
+    }
+  }
+
+  private async handleVerdictLocked(verdict: Verdict, alertId: string): Promise<Alert | null> {
     const existing = this.store.getAlert(alertId)
     if (existing) return existing.record as Alert
 
@@ -435,6 +464,10 @@ export class ResponseService extends Service {
    * first recorded result is returned without sending any further signal.
    */
   async executeAlert(alertId: string): Promise<ResponseExecution> {
+    return this.withAlertLock(alertId, () => this.executeAlertLocked(alertId))
+  }
+
+  private async executeAlertLocked(alertId: string): Promise<ResponseExecution> {
     const row = this.store.getAlert(alertId)
     if (!row) {
       throw new AntibodyError('E_ALERT_NOT_FOUND', `alert not found: ${alertId}`, { alert_id: alertId })

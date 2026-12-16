@@ -348,7 +348,16 @@ export function validatePolicy(raw: unknown): PolicySnapshot {
     else if (firstPath === 'tools') code = 'E_CONFIG_INVALID'
     else if (firstPath === 'profile' || firstPath === 'seams') code = 'E_POLICY_INVALID'
     else if (firstPath === 'llm' && first?.path[1] === 'base_url') code = 'E_ENDPOINT_INVALID'
-    throw new AntibodyError(code, `invalid policy: ${first?.message ?? 'schema validation failed'}`, { issues })
+    const toolsArray = (normalized as { tools?: { enabled?: unknown } }).tools?.enabled
+    const offendingTool =
+      firstPath === 'tools' && first?.path[1] === 'enabled' && Array.isArray(toolsArray)
+        ? toolsArray[Number(first.path[2])]
+        : undefined
+    const detail =
+      firstPath === 'tools' && first?.path[1] === 'enabled'
+        ? `unknown tool in tools.enabled${offendingTool !== undefined ? `: ${String(offendingTool)}` : ''} (fixed allowlist: ${FIXED_TOOL_ALLOWLIST.join('|')})`
+        : (first?.message ?? 'schema validation failed')
+    throw new AntibodyError(code, `invalid policy: ${detail}`, { issues })
   }
   const policy = parsed.data
   const issues = checkPolicySemantics(policy)

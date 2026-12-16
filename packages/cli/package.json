@@ -19,7 +19,8 @@
     "@antibody/control": "workspace:*",
     "@antibody/core": "workspace:*",
     "@antibody/llm": "workspace:*",
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "@antibody/policy": "workspace:*"
   },
   "bin": {
     "antibody": "./dist/bin.js"
