@@ -549,8 +549,12 @@ export class SqliteStore implements Store {
       if (!exists || Number(exists.n) === 0) {
         throw new AntibodyError('E_BASELINE_INVALID', `unknown baseline: ${baselineId}`, { baseline_id: baselineId })
       }
+      // `version` carries the activation generation: every activation bumps a
+      // persistent, monotonically increasing generation (architecture §6.3).
+      const maxRow = this.get<{ v: number | null }>('SELECT MAX(version) AS v FROM baselines')
+      const nextGeneration = Number(maxRow?.v ?? 0) + 1
       this.run('UPDATE baselines SET active = 0 WHERE active = 1')
-      this.run('UPDATE baselines SET active = 1 WHERE baseline_id = ?', baselineId)
+      this.run('UPDATE baselines SET active = 1, version = ? WHERE baseline_id = ?', nextGeneration, baselineId)
     })
   }
 

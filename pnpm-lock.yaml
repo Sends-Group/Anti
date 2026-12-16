@@ -32,6 +32,12 @@ importers:
       '@antibody/core':
         specifier: workspace:*
         version: link:../core
+      '@antibody/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@antibody/store':
+        specifier: workspace:*
+        version: link:../store
       cordis:
         specifier: 4.0.0-rc.15
         version: 4.0.0-rc.15

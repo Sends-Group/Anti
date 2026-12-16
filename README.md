@@ -9,9 +9,9 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
 
 - Architecture SSOT: workspace doc *Antibody V1 架构设计：AI 驱动、Cordis 插件化与 MVP 契约* (v2, rev 3)
 - Requirements SSOT: workspace doc *Antibody V1 需求分析* (v2, rev 2)
-- This repository is at **N2 (SEND-16)**: on top of the N1 skeleton (SEND-15), it ships the
-  SQLite store, Normalizer, trace replay/recording (`--record`), ingest-only `replay`, read-only
-  `events` queries and the `doctor` skeleton.
+- This repository is at **N3 (SEND-18)**: on top of the N1 skeleton (SEND-15), N2 store/event
+  pipeline (SEND-16) and N4 LLM seam (SEND-17), it ships deterministic baselines, the four
+  attention signals, event-time Case windows with a durable `queued` queue, and their CLI.
 
 ## What N1 ships
 
@@ -36,6 +36,42 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   `antibody doctor`.
 - Offline CI (`pnpm build && pnpm test`) with zero external network access and no API key.
 
+## What N3 ships (SEND-18)
+
+- **Deterministic baselines (`antibody.baseline.v1`)**: learn from a clean trace or normalized
+  events — `processes` (exe/sha256/uid/argv0/parent_exes/count), `destinations` (outbound
+  endpoints grouped to IPv4 /24 with proto/port/count) and `sensitive_reads` (open/read paths
+  matching configured globs); canonical sorting; `baseline_id = bl_ + hex16(sha256(canonical
+  content))` so repeated learn over the same trace yields the same id (A1). Replay learn uses the
+  trace's last event time as `generated_at`. Persisted in `baselines` with a unique active pointer;
+  `baseline activate` validates the record first, atomically bumps the persistent generation
+  (`baselines.version`) and swaps the in-memory snapshot without restarting the process (PID
+  unchanged). Invalid/unknown/tampered baselines fail with `E_BASELINE_INVALID` and keep the
+  previous active baseline and generation.
+- **`ctx.cases` service (`@antibody/cases`)**: in-memory process correlation table
+  (`pid + start_time_ticks` snapshots/lineage); four deterministic candidate signals
+  `SIG_WRITABLE_EXEC` (writable paths + `trusted_exes`), `SIG_SENSITIVE_ACCESS` (open/read globs),
+  `SIG_NONBASELINE_EGRESS` (outbound destination outside the active baseline for that exe) and
+  `SIG_BASELINE_DEVIATION` (lineage absent from the active baseline); actor event-time window
+  aggregation (`signals.window_ms`, default 60s) with watermark and EOF flush; deterministic
+  `case_id = case_ + hex16(sha256(trace_id|host + pid + start_time_ticks + first trigger event_id))`;
+  bounded metadata-only context packet (`process_tree` max 64, sorted unique `file_paths` /
+  `remote_endpoints`, event count/time range); Case persisted as `queued` and `case/created` emitted.
+  `learn` mode never builds Cases; `detect` without signals builds none; no LLM is called while
+  building Cases.
+- **CLI**:
+  - `antibody baseline learn --from-trace <clean trace> [--data-dir <dir>] [--no-activate]`
+    (ingests the trace events and persists the baseline; activates by default)
+  - `antibody baseline list|show [id]|export [id] [--output <file>]|import <file> [--activate]`
+  - `antibody baseline activate <baseline_id>` (offline DB activation; same validation semantics)
+  - `antibody replay <trace> --mode learn|detect` (default `detect`; attack trace detect creates
+    one deterministic queued Case matching `fixtures/cases/attack.case.json`, clean creates none)
+  - `antibody cases list [--status <status>] [--limit <n>]` and `antibody cases show <case_id>`
+- **Tests**: `packages/cases/test/cases.test.ts` (baseline fixture match, hot activation/restart,
+  invalid baseline preservation, attack Case/fixture match, signal switches/globs/`trusted_exes`,
+  window split/EOF flush, redaction, no LLM audit rows) and
+  `packages/cli/test/baseline-cli.test.ts` (A1/A2 flows through the CLI).
+
 ## What N2 ships (SEND-16)
 
 - **`ctx.store` + SQLite (`@antibody/store`)**: `node:sqlite` driver (no new native dependency),
@@ -57,8 +93,8 @@ OpenAI-compatible model endpoint, and applies policy-gated responses
   `antibody events show <event_id>`, and `antibody doctor [--profile <p>] [--strict]` (exits 2
   when degraded). Replay is **ingest-only** in N2; triage/response wiring lands in N6–N9.
 
-Not yet implemented (owned by N3–N10): baseline/signals/cases, LLM adapters, tool pipeline,
-triage loop, alert/response executors, feedback/memory, UDS daemon, Linux collector sidecar.
+Not yet implemented (owned by N5–N10): fixed tool pipeline, triage loop, alert/response
+executors, feedback/memory, UDS daemon, Linux collector sidecar.
 
 ## Layout
 
@@ -81,7 +117,9 @@ pnpm build                       # tsc -b across workspace packages
 pnpm test                        # vitest: contracts, fixtures, profiles, Cordis lifecycle, CLI
 node packages/cli/dist/bin.js --help
 node packages/cli/dist/bin.js profile validate replay --config fixtures/configs/policy.replay.json
+node packages/cli/dist/bin.js baseline learn --from-trace fixtures/traces/clean.trace.ndjson --data-dir /tmp/antibody-demo
 node packages/cli/dist/bin.js replay fixtures/traces/attack.trace.ndjson --data-dir /tmp/antibody-demo
+node packages/cli/dist/bin.js cases list --data-dir /tmp/antibody-demo --status queued
 node packages/cli/dist/bin.js events list --data-dir /tmp/antibody-demo --kind file.access
 node packages/cli/dist/bin.js doctor --data-dir /tmp/antibody-demo --strict
 ```

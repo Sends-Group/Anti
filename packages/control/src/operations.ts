@@ -9,6 +9,7 @@ import {
   toSerializedError,
   type AntibodyEvent,
   type EventKind,
+  type Mode,
   type ProfileName,
 } from '@antibody/core'
 import {
@@ -45,6 +46,8 @@ export interface ReplayRequest {
   ephemeral?: boolean
   record?: string
   batchSize?: number
+  /** `learn` ingests without building Cases; `detect` (default) builds queued Cases. */
+  mode?: string
 }
 
 export interface ReplayResult extends IngestSummary {
@@ -59,6 +62,14 @@ export interface ReplayResult extends IngestSummary {
  * that is removed after the run; `--record` writes a replayable trace.
  */
 export async function replayTrace(request: ReplayRequest): Promise<ReplayResult> {
+  const modeRaw = request.mode ?? 'detect'
+  if (modeRaw !== 'learn' && modeRaw !== 'detect') {
+    throw new AntibodyError('E_MODE_INVALID', `unknown mode: ${modeRaw} (expected learn|detect)`, {
+      mode: modeRaw,
+    })
+  }
+  const mode: Mode = modeRaw
+
   const tracePath = resolve(request.traceFile)
   // Whole-file validation BEFORE touching any data dir / database.
   loadTraceFile(tracePath)
@@ -68,12 +79,13 @@ export async function replayTrace(request: ReplayRequest): Promise<ReplayResult>
   const dataDir = ephemeral ? mkdtempSync(join(tmpdir(), 'antibody-ephemeral-')) : resolveDataDir(request.dataDir)
 
   const handle = await createProfileContext('replay', {
-    policy: { profile: 'replay', data_dir: dataDir, mode: 'detect' },
+    policy: { profile: 'replay', data_dir: dataDir, mode },
     dataDir,
   })
   try {
     const summary = await handle.ctx.sources.ingestTrace(tracePath, {
       record: recordPath,
+      mode,
       ...(request.batchSize !== undefined ? { batchSize: request.batchSize } : {}),
     })
     return { ...summary, data_dir: dataDir, ephemeral }

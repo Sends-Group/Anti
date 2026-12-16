@@ -46,6 +46,20 @@ export interface IngestSummary {
   started_at: string
   ended_at: string
   source_health: SourceHealth[]
+  cases_created: number
+  case_ids: string[]
+}
+
+/**
+ * Optional `ctx.cases` lifecycle hooks (duck-typed so `@antibody/source` does
+ * not depend on `@antibody/cases`): begin a run before events flow, flush at
+ * EOF, and expose per-run Case stats.
+ */
+interface CasesHooks {
+  beginRun?(options: { runId: string; traceId?: string | null; mode?: Mode }): void
+  endRun?(): Promise<unknown> | unknown
+  flush?(): Promise<unknown> | unknown
+  getRunStats?(): { cases_created: number; case_ids: string[] }
 }
 
 function writerHeader(header: TraceHeader | null): Partial<Omit<TraceHeader, 'schema' | 'trace_id'>> | undefined {
@@ -141,6 +155,9 @@ export class SourcesService extends Service {
       started_at: startedAt,
     })
 
+    const casesHooks = this.ctx.get('cases') as CasesHooks | undefined
+    casesHooks?.beginRun?.({ runId, traceId: sourceTraceId, mode: mode as Mode })
+
     let seen = 0
     let inserted = 0
     let skipped = 0
@@ -165,6 +182,12 @@ export class SourcesService extends Service {
         }
         if (batch.eof) break
       }
+      // Replay EOF / end of source: flush open Case windows and emit case/created.
+      if (casesHooks?.endRun) {
+        await casesHooks.endRun()
+      } else if (casesHooks?.flush) {
+        await casesHooks.flush()
+      }
     } finally {
       endedAt = new Date().toISOString()
       try {
@@ -180,6 +203,7 @@ export class SourcesService extends Service {
       }
     }
 
+    const caseStats = casesHooks?.getRunStats?.() ?? { cases_created: 0, case_ids: [] }
     return {
       run_id: runId,
       profile,
@@ -194,6 +218,8 @@ export class SourcesService extends Service {
       started_at: startedAt,
       ended_at: endedAt,
       source_health: source.health(),
+      cases_created: caseStats.cases_created,
+      case_ids: [...caseStats.case_ids],
     }
   }
 
