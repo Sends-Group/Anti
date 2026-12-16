@@ -1,0 +1,9 @@
+[package]
+name = "antibody-store"
+description = "SQLite persistence contract and repositories for Antibody V1 (implementation lands in S2)"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+antibody-types.workspace = true

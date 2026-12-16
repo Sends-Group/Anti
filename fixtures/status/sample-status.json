@@ -1,0 +1,84 @@
+{
+  "schema": "antibody.status.v1",
+  "agent": {
+    "state": "running",
+    "pid": 8123,
+    "started_at": "2026-12-16T03:50:00Z",
+    "uptime_ms": 123456,
+    "data_dir": "/home/u/.local/share/antibody"
+  },
+  "mode": "detect",
+  "response_mode": "notify",
+  "degraded": true,
+  "sources": [
+    {
+      "name": "process",
+      "state": "available",
+      "reason": null,
+      "backend": "ebpf",
+      "last_event_at": "2026-12-16T03:54:05.900Z",
+      "events_total": 42,
+      "events_lost": 0
+    },
+    {
+      "name": "file",
+      "state": "available",
+      "reason": null,
+      "backend": "ebpf",
+      "last_event_at": "2026-12-16T03:54:05.900Z",
+      "events_total": 10,
+      "events_lost": 0
+    },
+    {
+      "name": "net",
+      "state": "unavailable",
+      "reason": "missing_capability:CAP_BPF",
+      "backend": "ebpf",
+      "last_event_at": null,
+      "events_total": 0,
+      "events_lost": 0
+    },
+    {
+      "name": "auth",
+      "state": "disabled",
+      "reason": "p1_not_configured",
+      "backend": null,
+      "last_event_at": null,
+      "events_total": 0,
+      "events_lost": 0
+    }
+  ],
+  "rule_pack": {
+    "version": "1.0.0",
+    "generation": 1,
+    "loaded_at": "2026-12-16T03:53:10Z",
+    "rules": 4,
+    "last_error": null
+  },
+  "baseline": {
+    "baseline_id": "bl_2c42c133b46a3884",
+    "version": 1,
+    "generation": 1,
+    "loaded_at": "2026-12-16T03:53:11Z",
+    "last_error": null
+  },
+  "suppressions": {"count": 1, "generation": 3},
+  "store": {
+    "schema_version": 1,
+    "events": 12,
+    "alerts": 1,
+    "decisions": 2,
+    "db_size_bytes": 1048576
+  },
+  "pipeline": {
+    "queue_depth": 0,
+    "events_dropped": 0,
+    "last_alert_at": "2026-12-16T03:54:06.123Z",
+    "detect_latency_p95_ms": 120
+  },
+  "schemas": {
+    "event": "antibody.event.v1",
+    "alert": "antibody.alert.v1",
+    "status": "antibody.status.v1"
+  }
+}

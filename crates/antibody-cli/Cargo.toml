@@ -1,0 +1,16 @@
+[package]
+name = "antibody-cli"
+description = "Command line interface for Antibody V1 (binary: antibody)"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "antibody"
+path = "src/main.rs"
+
+[dependencies]
+antibody-agent.workspace = true
+antibody-store.workspace = true
+antibody-types.workspace = true
+clap.workspace = true

@@ -1,0 +1,85 @@
+{
+  "schema": "antibody.alert.v1",
+  "alert_id": "al_9d6ef1ca9b862ca1",
+  "created_at": "2026-12-16T03:54:06.123Z",
+  "run_id": "run_01JA2B3C4D5E6F7G8H9J0K1M2R",
+  "rule_id": "R004",
+  "rule_version": "1.0.0",
+  "rule_pack_version": "1.0.0",
+  "rule_generation": 1,
+  "title": "敏感文件读取后向基线外地址外联",
+  "severity": "high",
+  "confidence": 0.9,
+  "dedupe_key": "0a8b15ac2377ce9b5e74fead2b07391980d21292ac9a2f9f34d8ca7b7c6597c7",
+  "subject": {
+    "pid": 4213,
+    "ppid": 4102,
+    "uid": 1000,
+    "exe": "/tmp/.cache/updater",
+    "exe_sha256": "b8ac3dc78a1b0d4d482f794a4694b15177ceaee23ecd203591b5d82170444d18",
+    "argv": ["/tmp/.cache/updater", "--sync"],
+    "start_time_ticks": 987654900
+  },
+  "entities": {
+    "process_tree": [
+      {
+        "pid": 4102,
+        "exe": "/usr/bin/bash",
+        "argv": ["/usr/bin/bash", "-lc", "/tmp/.cache/updater --sync"],
+        "relationship": "parent"
+      }
+    ],
+    "file_paths": ["/home/u/.ssh/id_rsa"],
+    "remote_endpoints": ["203.0.113.10:443"],
+    "event_time_start": "2026-12-16T03:50:02.000Z",
+    "event_time_end": "2026-12-16T03:50:04.900Z"
+  },
+  "evidence": [
+    {
+      "event_id": "01JA2B3C4D5E6F7G8H9J0K1M2B",
+      "kind": "process.exec",
+      "ts": "2026-12-16T03:50:02.000Z",
+      "role": "process"
+    },
+    {
+      "event_id": "01JA2B3C4D5E6F7G8H9J0K1M2N",
+      "kind": "file.access",
+      "ts": "2026-12-16T03:50:02.100Z",
+      "role": "target"
+    },
+    {
+      "event_id": "01JA2B3C4D5E6F7G8H9J0K1M2P",
+      "kind": "net.connect",
+      "ts": "2026-12-16T03:50:04.900Z",
+      "role": "network"
+    }
+  ],
+  "deviation": [
+    {
+      "dimension": "process_lineage",
+      "observed": "exe=/tmp/.cache/updater, uid=1000, parent=/usr/bin/bash 不在基线进程谱系中",
+      "baseline": "基线中无此谱系",
+      "weight": 0.35
+    },
+    {
+      "dimension": "network_destination",
+      "observed": "exe=/tmp/.cache/updater 从未连接 203.0.113.10:443",
+      "baseline": "该 exe 无基线目的地",
+      "weight": 0.45
+    }
+  ],
+  "explanation": "事件 03:50:02.000 中 /tmp/.cache/updater 由 /usr/bin/bash 启动（process.exec 证据），03:50:02.100 打开敏感路径 /home/u/.ssh/id_rsa（file.access 证据），2.8s 后向基线外地址 203.0.113.10:443 发起 outbound 连接（net.connect 证据）；满足规则 R004 的序列步骤。",
+  "recommended_actions": ["notify", "block_process"],
+  "response": {
+    "configured_mode": "notify",
+    "action": "terminate_process",
+    "status": "skipped",
+    "executor": "notify",
+    "idempotency_key": "al_9d6ef1ca9b862ca1",
+    "target_pid": null,
+    "detail": "notify mode: alert persisted and emitted as JSON log only"
+  },
+  "status": "open",
+  "evidence_ref": {"store": "sqlite", "table": "events"},
+  "redaction": {"applied": true, "policy": "v1"}
+}

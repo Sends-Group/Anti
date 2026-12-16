@@ -1,0 +1,118 @@
+{
+  "schema": "antibody.rule_pack.v1",
+  "pack_id": "default",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "id": "R001",
+      "version": "1.0.0",
+      "title": "临时/可写目录执行可执行文件",
+      "severity": "medium",
+      "base_confidence": 0.6,
+      "match": {
+        "type": "event",
+        "kind": "process.exec",
+        "all": [
+          {
+            "field": "process.exe",
+            "op": "path_prefix_any",
+            "value": ["/tmp/", "/var/tmp/", "/dev/shm/"]
+          },
+          {
+            "field": "process.exe",
+            "op": "not_in_allowlist",
+            "value": "trusted_exe"
+          }
+        ]
+      },
+      "recommended_actions": ["notify"]
+    },
+    {
+      "id": "R002",
+      "version": "1.0.0",
+      "title": "敏感路径读取",
+      "severity": "high",
+      "base_confidence": 0.75,
+      "match": {
+        "type": "event",
+        "kind": "file.access",
+        "all": [
+          {"field": "file.op", "op": "in", "value": ["open", "read"]},
+          {
+            "field": "file.path",
+            "op": "glob_any",
+            "value": [
+              "/home/*/.ssh/id_*",
+              "/home/*/.aws/credentials",
+              "/etc/shadow",
+              "/home/*/.gnupg/*",
+              "/root/.ssh/id_*"
+            ]
+          },
+          {"field": "ctx.actor_in_baseline", "op": "eq", "value": false}
+        ]
+      },
+      "recommended_actions": ["notify", "block_process"]
+    },
+    {
+      "id": "R003",
+      "version": "1.0.0",
+      "title": "可写目录进程发起外联",
+      "severity": "medium",
+      "base_confidence": 0.65,
+      "match": {
+        "type": "event",
+        "kind": "net.connect",
+        "all": [
+          {"field": "net.direction", "op": "eq", "value": "outbound"},
+          {
+            "field": "process.exe",
+            "op": "path_prefix_any",
+            "value": ["/tmp/", "/var/tmp/", "/dev/shm/"]
+          }
+        ]
+      },
+      "recommended_actions": ["notify"]
+    },
+    {
+      "id": "R004",
+      "version": "1.0.0",
+      "title": "敏感文件读取后向基线外地址外联",
+      "severity": "high",
+      "base_confidence": 0.85,
+      "match": {
+        "type": "sequence",
+        "window_ms": 60000,
+        "by": ["process.pid", "process.start_time_ticks"],
+        "steps": [
+          {
+            "name": "sensitive_read",
+            "kind": "file.access",
+            "all": [
+              {"field": "file.op", "op": "in", "value": ["open", "read"]},
+              {
+                "field": "file.path",
+                "op": "glob_any",
+                "value": [
+                  "/home/*/.ssh/id_*",
+                  "/home/*/.aws/credentials",
+                  "/etc/shadow"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "outbound",
+            "kind": "net.connect",
+            "all": [
+              {"field": "net.direction", "op": "eq", "value": "outbound"},
+              {"field": "ctx.dest_in_baseline", "op": "eq", "value": false},
+              {"field": "ctx.actor_in_baseline", "op": "eq", "value": false}
+            ]
+          }
+        ]
+      },
+      "recommended_actions": ["notify", "block_process"]
+    }
+  ]
+}

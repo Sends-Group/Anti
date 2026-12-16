@@ -1,0 +1,16 @@
+[package]
+name = "antibody-collector-linux"
+description = "Linux eBPF live collector for Antibody V1 (skeleton only in S1; implementation lands in S8)"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Enables the nightly-only BPF build in S8. Kept off so stable CI can compile this
+# crate as an isolated skeleton without a nightly toolchain or bpf-linker.
+bpf = []
+
+[dependencies]
+antibody-source.workspace = true
+antibody-types.workspace = true

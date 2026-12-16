@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+.DS_Store
+
+# Local runtime data / artifacts
+/lab/
+*.db
+*.db-wal
+*.db-shm
+alerts.json
+clean-alerts.json
+after-feedback-alerts.json

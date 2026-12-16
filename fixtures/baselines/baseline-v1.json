@@ -1,0 +1,73 @@
+{
+  "schema": "antibody.baseline.v1",
+  "baseline_id": "bl_2c42c133b46a3884",
+  "version": 1,
+  "generated_at": "2026-12-16T03:39:57.000Z",
+  "source": {
+    "trace_id": "trace-mvp-clean-001",
+    "event_count": 8,
+    "host_id": "h_7c1e4f9a2b3d"
+  },
+  "processes": [
+    {
+      "exe": "/usr/bin/bash",
+      "exe_sha256": "82c0aad1330a0c428ee3f9b7ff0d5ba7e5238c550c58c17aa4ed27382902e002",
+      "uid": 1000,
+      "argv0": "bash",
+      "parent_exes": ["/usr/sbin/sshd"],
+      "count": 1
+    },
+    {
+      "exe": "/usr/bin/curl",
+      "exe_sha256": "f0da955d46aa49e3cac477d43e22c56cf83a7cb4b2a9805b3d995c2920df9cff",
+      "uid": 1000,
+      "argv0": "curl",
+      "parent_exes": ["/usr/bin/bash"],
+      "count": 1
+    },
+    {
+      "exe": "/usr/bin/ssh",
+      "exe_sha256": "d0195b967dfd056e32da2fda9c53251423ff5032d7a06af76050f96433d0dcc3",
+      "uid": 1000,
+      "argv0": "ssh",
+      "parent_exes": ["/usr/bin/bash"],
+      "count": 1
+    },
+    {
+      "exe": "/usr/sbin/sshd",
+      "exe_sha256": "e1dc8810cf2d7d76578db5bd072b4579dc1be2bc775f43655015a30356c617cb",
+      "uid": 0,
+      "argv0": "sshd",
+      "parent_exes": [],
+      "count": 1
+    }
+  ],
+  "destinations": [
+    {
+      "exe": "/usr/bin/curl",
+      "remote": "203.0.113.5/32",
+      "port": 443,
+      "proto": "tcp",
+      "count": 1
+    },
+    {
+      "exe": "/usr/bin/ssh",
+      "remote": "203.0.113.5/32",
+      "port": 22,
+      "proto": "tcp",
+      "count": 1
+    }
+  ],
+  "sensitive_reads": [
+    {
+      "exe": "/usr/bin/ssh",
+      "path": "/home/u/.ssh/id_rsa",
+      "uid": 1000,
+      "count": 1
+    }
+  ],
+  "stats": {
+    "window_start": "2026-12-16T03:39:45.000Z",
+    "window_end": "2026-12-16T03:39:57.000Z"
+  }
+}

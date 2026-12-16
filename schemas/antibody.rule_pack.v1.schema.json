@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sends-Group/Anti/blob/main/schemas/antibody.rule_pack.v1.schema.json",
+  "title": "Antibody Rule Pack v1",
+  "description": "Declarative deterministic rule pack. V1 matchers are `event` (single event) and `sequence` (ordered steps, event-time window, grouped by `by`). Fields reference event fields or engine-derived ctx.actor_in_baseline / ctx.dest_in_baseline. Rule ID uniqueness and the allowed field set are additionally enforced by the engine. Within major v1, consumers MUST ignore unknown optional fields.",
+  "type": "object",
+  "required": ["schema", "pack_id", "version", "rules"],
+  "properties": {
+    "schema": { "const": "antibody.rule_pack.v1" },
+    "pack_id": { "type": "string", "minLength": 1 },
+    "version": { "$ref": "#/$defs/semver" },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/rule" }
+    }
+  },
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "kind": {
+      "enum": [
+        "process.exec",
+        "file.access",
+        "net.connect",
+        "auth.session",
+        "persistence.change"
+      ]
+    },
+    "severity": { "enum": ["low", "medium", "high", "critical"] },
+    "operator": {
+      "enum": [
+        "eq",
+        "ne",
+        "in",
+        "glob_any",
+        "path_prefix_any",
+        "not_in_allowlist"
+      ]
+    },
+    "condition": {
+      "type": "object",
+      "required": ["field", "op", "value"],
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$",
+          "description": "Event field (e.g. process.exe, file.path, net.remote) or derived context (ctx.actor_in_baseline, ctx.dest_in_baseline)."
+        },
+        "op": { "$ref": "#/$defs/operator" },
+        "value": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "boolean" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        }
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/condition" }
+    },
+    "step": {
+      "type": "object",
+      "required": ["name", "kind", "all"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/$defs/kind" },
+        "all": { "$ref": "#/$defs/conditions" }
+      }
+    },
+    "match": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "kind", "all"],
+          "properties": {
+            "type": { "const": "event" },
+            "kind": { "$ref": "#/$defs/kind" },
+            "all": { "$ref": "#/$defs/conditions" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "window_ms", "by", "steps"],
+          "properties": {
+            "type": { "const": "sequence" },
+            "window_ms": { "type": "integer", "minimum": 1 },
+            "by": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"
+              }
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/step" }
+            }
+          }
+        }
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "title",
+        "severity",
+        "base_confidence",
+        "match",
+        "recommended_actions"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "version": { "$ref": "#/$defs/semver" },
+        "title": { "type": "string", "minLength": 1 },
+        "severity": { "$ref": "#/$defs/severity" },
+        "base_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "match": { "$ref": "#/$defs/match" },
+        "recommended_actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["notify", "block_process"] }
+        }
+      }
+    }
+  }
+}

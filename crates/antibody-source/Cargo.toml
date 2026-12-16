@@ -1,0 +1,9 @@
+[package]
+name = "antibody-source"
+description = "EventSource abstraction, ReplaySource, TraceWriter and Normalizer contracts for Antibody V1"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+antibody-types.workspace = true

@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sends-Group/Anti/blob/main/schemas/antibody.status.v1.schema.json",
+  "title": "Antibody Status v1",
+  "description": "Status snapshot shared by `antibody status --json` and `doctor` and written atomically to <data-dir>/health.json. degraded is true when any P0 source is degraded/unavailable or any last_error is non-null. Within major v1, consumers MUST ignore unknown optional fields.",
+  "type": "object",
+  "required": [
+    "schema",
+    "agent",
+    "mode",
+    "response_mode",
+    "degraded",
+    "sources",
+    "rule_pack",
+    "baseline",
+    "suppressions",
+    "store",
+    "pipeline",
+    "schemas"
+  ],
+  "properties": {
+    "schema": { "const": "antibody.status.v1" },
+    "agent": {
+      "type": "object",
+      "required": ["state", "pid", "started_at", "uptime_ms", "data_dir"],
+      "properties": {
+        "state": { "enum": ["running", "stopped"] },
+        "pid": { "type": "integer", "minimum": 0 },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "uptime_ms": { "type": "integer", "minimum": 0 },
+        "data_dir": { "type": "string", "minLength": 1 }
+      }
+    },
+    "mode": { "enum": ["learn", "detect"] },
+    "response_mode": { "enum": ["dry-run", "notify", "block"] },
+    "degraded": { "type": "boolean" },
+    "sources": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/source" }
+    },
+    "rule_pack": {
+      "type": "object",
+      "required": ["version", "generation", "loaded_at", "rules", "last_error"],
+      "properties": {
+        "version": { "$ref": "#/$defs/semver" },
+        "generation": { "type": "integer", "minimum": 0 },
+        "loaded_at": { "$ref": "#/$defs/timestamp" },
+        "rules": { "type": "integer", "minimum": 0 },
+        "last_error": { "type": ["string", "null"] }
+      }
+    },
+    "baseline": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "baseline_id",
+            "version",
+            "generation",
+            "loaded_at",
+            "last_error"
+          ],
+          "properties": {
+            "baseline_id": { "type": "string", "pattern": "^bl_[0-9a-f]{16}$" },
+            "version": { "type": "integer", "minimum": 1 },
+            "generation": { "type": "integer", "minimum": 0 },
+            "loaded_at": { "$ref": "#/$defs/timestamp" },
+            "last_error": { "type": ["string", "null"] }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "suppressions": {
+      "type": "object",
+      "required": ["count", "generation"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "generation": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "events",
+        "alerts",
+        "decisions",
+        "db_size_bytes"
+      ],
+      "properties": {
+        "schema_version": { "type": "integer", "minimum": 1 },
+        "events": { "type": "integer", "minimum": 0 },
+        "alerts": { "type": "integer", "minimum": 0 },
+        "decisions": { "type": "integer", "minimum": 0 },
+        "db_size_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "required": [
+        "queue_depth",
+        "events_dropped",
+        "last_alert_at",
+        "detect_latency_p95_ms"
+      ],
+      "properties": {
+        "queue_depth": { "type": "integer", "minimum": 0 },
+        "events_dropped": { "type": "integer", "minimum": 0 },
+        "last_alert_at": {
+          "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }]
+        },
+        "detect_latency_p95_ms": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "schemas": {
+      "type": "object",
+      "required": ["event", "alert", "status"],
+      "properties": {
+        "event": { "const": "antibody.event.v1" },
+        "alert": { "const": "antibody.alert.v1" },
+        "status": { "const": "antibody.status.v1" }
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "name",
+        "state",
+        "reason",
+        "backend",
+        "last_event_at",
+        "events_total",
+        "events_lost"
+      ],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["available", "degraded", "unavailable", "disabled"] },
+        "reason": { "type": ["string", "null"] },
+        "backend": { "type": ["string", "null"] },
+        "last_event_at": {
+          "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }]
+        },
+        "events_total": { "type": "integer", "minimum": 0 },
+        "events_lost": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "antibody-engine"
+description = "Deterministic rule engine, baseline deviation and suppression contracts for Antibody V1"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+antibody-store.workspace = true
+antibody-types.workspace = true

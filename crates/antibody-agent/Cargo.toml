@@ -1,0 +1,14 @@
+[package]
+name = "antibody-agent"
+description = "Resident Agent runtime wiring and local control protocol for Antibody V1"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+antibody-collector-linux.workspace = true
+antibody-engine.workspace = true
+antibody-response.workspace = true
+antibody-source.workspace = true
+antibody-store.workspace = true
+antibody-types.workspace = true

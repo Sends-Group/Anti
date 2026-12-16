@@ -1,0 +1,10 @@
+[package]
+name = "antibody-response"
+description = "ResponseExecutor contract and dry-run/notify/os/simulated executors for Antibody V1"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+antibody-store.workspace = true
+antibody-types.workspace = true

@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/antibody-types",
+    "crates/antibody-store",
+    "crates/antibody-source",
+    "crates/antibody-collector-linux",
+    "crates/antibody-engine",
+    "crates/antibody-response",
+    "crates/antibody-agent",
+    "crates/antibody-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+repository = "https://github.com/Sends-Group/Anti"
+
+[workspace.dependencies]
+antibody-types = { path = "crates/antibody-types" }
+antibody-store = { path = "crates/antibody-store" }
+antibody-source = { path = "crates/antibody-source" }
+antibody-collector-linux = { path = "crates/antibody-collector-linux" }
+antibody-engine = { path = "crates/antibody-engine" }
+antibody-response = { path = "crates/antibody-response" }
+antibody-agent = { path = "crates/antibody-agent" }
+clap = { version = "4", features = ["derive"] }
+jsonschema = { version = "0.66", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
