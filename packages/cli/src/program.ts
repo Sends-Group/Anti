@@ -14,8 +14,16 @@ import {
   type ProfileName,
 } from '@antibody/core'
 import {
+  baselineActivate,
+  baselineExport,
+  baselineImport,
+  baselineLearn,
+  baselineList,
+  baselineShow,
   createProfileContext,
+  getCase,
   getEvent,
+  listCases,
   listEvents,
   replayTrace,
   runDoctor,
@@ -295,10 +303,17 @@ export function createProgram(): Command {
     .option('--ephemeral', 'use a temporary data directory that is removed after the run')
     .option('--record <file>', 'write the normalized events as a replayable trace file')
     .option('--batch-size <n>', 'events per ingest batch (default 256)')
+    .option('--mode <mode>', 'learn (ingest only, no Cases) or detect (build queued Cases; default detect)')
     .action(
       async (
         traceFile: string,
-        options: { dataDir?: string; ephemeral?: boolean; record?: string; batchSize?: string },
+        options: {
+          dataDir?: string
+          ephemeral?: boolean
+          record?: string
+          batchSize?: string
+          mode?: string
+        },
       ) => {
         try {
           const batchSize = parseIntOption(options.batchSize, 'batch-size', 1, 100000)
@@ -308,6 +323,7 @@ export function createProgram(): Command {
             ephemeral: options.ephemeral === true,
             ...(options.record !== undefined ? { record: options.record } : {}),
             ...(batchSize !== undefined ? { batchSize } : {}),
+            ...(options.mode !== undefined ? { mode: options.mode } : {}),
           })
           printJson({ ok: true, ...result })
         } catch (error) {
@@ -315,6 +331,161 @@ export function createProgram(): Command {
         }
       },
     )
+
+  // -------------------------------------------------------------------------
+  // baseline (learn / activate / list / show / export / import, N3)
+  // -------------------------------------------------------------------------
+  const baseline = program
+    .command('baseline')
+    .description('learn, inspect, export/import and activate deterministic baselines')
+
+  baseline
+    .command('learn')
+    .description('learn a deterministic baseline from a clean trace (ingests events; activates by default)')
+    .requiredOption('--from-trace <file>', 'clean trace file (antibody.trace.v1 NDJSON)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--no-activate', 'persist the baseline without activating it')
+    .option('--batch-size <n>', 'events per ingest batch (default 256)')
+    .action(
+      async (options: { fromTrace: string; dataDir?: string; activate?: boolean; batchSize?: string }) => {
+        try {
+          const batchSize = parseIntOption(options.batchSize, 'batch-size', 1, 100000)
+          const result = await baselineLearn({
+            fromTrace: options.fromTrace,
+            ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+            activate: options.activate !== false,
+            ...(batchSize !== undefined ? { batchSize } : {}),
+          })
+          printJson({ ok: true, ...result })
+        } catch (error) {
+          fail(error)
+        }
+      },
+    )
+
+  baseline
+    .command('activate <baseline_id>')
+    .description('atomically activate a stored baseline (generation increments; invalid keeps the old baseline)')
+    .option('--data-dir <dir>', 'data directory')
+    .action((baselineId: string, options: { dataDir?: string }) => {
+      try {
+        const result = baselineActivate({
+          baselineId,
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  baseline
+    .command('list')
+    .description('list stored baselines and the active pointer')
+    .option('--data-dir <dir>', 'data directory')
+    .action((options: { dataDir?: string }) => {
+      try {
+        const result = baselineList({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  baseline
+    .command('show [baseline_id]')
+    .description('show one baseline (defaults to the active baseline)')
+    .option('--data-dir <dir>', 'data directory')
+    .action((baselineId: string | undefined, options: { dataDir?: string }) => {
+      try {
+        const result = baselineShow({
+          ...(baselineId !== undefined ? { baselineId } : {}),
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  baseline
+    .command('export [baseline_id]')
+    .description('export a baseline (defaults to the active baseline) as antibody.baseline.v1 JSON')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--output <file>', 'write the baseline JSON to a file')
+    .action((baselineId: string | undefined, options: { dataDir?: string; output?: string }) => {
+      try {
+        const result = baselineExport({
+          ...(baselineId !== undefined ? { baselineId } : {}),
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.output !== undefined ? { output: options.output } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  baseline
+    .command('import <file>')
+    .description('validate and import a baseline JSON file (invalid records fail with E_BASELINE_INVALID)')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--activate', 'activate the imported baseline')
+    .action((file: string, options: { dataDir?: string; activate?: boolean }) => {
+      try {
+        const result = baselineImport({
+          file,
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          activate: options.activate === true,
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  // -------------------------------------------------------------------------
+  // cases (read-only queries, N3)
+  // -------------------------------------------------------------------------
+  const cases = program.command('cases').description('query deterministic candidate Cases (read-only; no agent required)')
+
+  cases
+    .command('list')
+    .description('list Cases from the queued triage queue')
+    .option('--data-dir <dir>', 'data directory')
+    .option('--status <status>', 'filter by Case status (queued|triaging|benign|...)')
+    .option('--limit <n>', 'max Cases to return (1-1000, default 100)')
+    .action((options: { dataDir?: string; status?: string; limit?: string }) => {
+      try {
+        const limit = parseIntOption(options.limit, 'limit', 1, 1000)
+        const result = listCases({
+          ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+          ...(options.status !== undefined ? { status: options.status } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        })
+        printJson({ ok: true, ...result })
+      } catch (error) {
+        fail(error)
+      }
+    })
+
+  cases
+    .command('show <case_id>')
+    .description('show one Case by id')
+    .option('--data-dir <dir>', 'data directory')
+    .action((caseId: string, options: { dataDir?: string }) => {
+      try {
+        const found = getCase(caseId, options.dataDir)
+        if (!found) {
+          throw new AntibodyError('E_CONFIG_INVALID', `case not found: ${caseId}`, { case_id: caseId })
+        }
+        printJson({ ok: true, case: found })
+      } catch (error) {
+        fail(error)
+      }
+    })
 
   // -------------------------------------------------------------------------
   // events (read-only queries, N2)
@@ -444,7 +615,8 @@ export function createProgram(): Command {
       '',
       'Model endpoints default to localhost; external endpoints require llm.endpoint_confirmed=true.',
       'Response mode defaults to notify; block requires explicit enabled+confirmed policy values.',
-      'Replay is ingest-only in N2; triage/response run via the agent runtime (N6–N9).',
+      'Replay ingests events and, in detect mode, builds queued candidate Cases (learn mode builds none).',
+      'Baselines are learned from clean traces and hot-activated with a monotonically increasing generation.',
     ].join('\n'),
   )
 

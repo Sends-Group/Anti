@@ -16,3 +16,25 @@ export type {
   DoctorResult,
   DoctorCheck,
 } from './operations.js'
+export { listCases, getCase } from './cases.js'
+export type { CaseListRequest, CaseListResult } from './cases.js'
+export {
+  baselineLearn,
+  baselineList,
+  baselineShow,
+  baselineExport,
+  baselineImport,
+  baselineActivate,
+} from './baseline.js'
+export type {
+  BaselineLearnRequest,
+  BaselineLearnResult,
+  BaselineListResult,
+  BaselineShowResult,
+  BaselineExportRequest,
+  BaselineExportResult,
+  BaselineImportRequest,
+  BaselineImportResult,
+  BaselineActivateRequest,
+  BaselineActivateResult,
+} from './baseline.js'
